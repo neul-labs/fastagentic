@@ -2,6 +2,7 @@
 name = "llamaindex-docs"
 version = "1.0.0"
 description = "A document Q&A agent using LlamaIndex and FastAgentic"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "fastagentic[llamaindex]",

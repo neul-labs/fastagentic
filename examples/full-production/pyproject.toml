@@ -2,6 +2,7 @@
 name = "full-production"
 version = "1.0.0"
 description = "Complete production FastAgentic deployment"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "fastagentic[pydanticai,otel,redis]",

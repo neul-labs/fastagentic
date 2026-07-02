@@ -2,6 +2,7 @@
 name = "deep-research-demo"
 version = "1.0.0"
 description = "FastAgentic Demo - Wrap any existing agent with zero code changes"
+license = { text = "MIT" }
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

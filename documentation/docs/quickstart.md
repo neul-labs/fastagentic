@@ -256,6 +256,6 @@ uv run fastagentic run --port 8001
 ## Learn More
 
 - [Getting Started Guide](getting-started.md) - Full setup guide
-- [Examples](../examples/) - Complete working examples
+- [Examples](https://github.com/neul-labs/fastagentic/tree/main/examples) - Complete working examples
 - [Adapters](adapters/index.md) - All supported frameworks
 - [CLI Reference](cli-reference.md) - All commands

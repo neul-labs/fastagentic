@@ -2,6 +2,7 @@
 name = "crewai-multi-agent"
 version = "1.0.0"
 description = "Multi-agent collaboration using CrewAI and FastAgentic"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "fastagentic[crewai]",

@@ -2,6 +2,7 @@
 name = "autogen-coding"
 version = "1.0.0"
 description = "A coding assistant using AutoGen and FastAgentic"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "fastagentic[autogen]",
