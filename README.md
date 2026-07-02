@@ -7,15 +7,17 @@
 <p align="center">
   <a href="https://pypi.org/project/fastagentic/"><img src="https://img.shields.io/pypi/v/fastagentic?color=blue&label=PyPI" alt="PyPI"></a>
   <a href="https://pypi.org/project/fastagentic/"><img src="https://img.shields.io/pypi/pyversions/fastagentic" alt="Python"></a>
-  <a href="https://github.com/neullabs/fastagentic/actions"><img src="https://img.shields.io/badge/tests-899%20passed-brightgreen" alt="Tests"></a>
+  <a href="https://github.com/neul-labs/fastagentic/actions"><img src="https://img.shields.io/badge/tests-899%20passed-brightgreen" alt="Tests"></a>
   <a href="https://docs.neullabs.com/fastagentic"><img src="https://img.shields.io/badge/docs-neullabs.com-blue" alt="Docs"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License"></a>
 </p>
 
 <p align="center">
+  <a href="https://fastagentic.neullabs.com">Website</a> •
   <a href="https://docs.neullabs.com/fastagentic">Documentation</a> •
   <a href="https://docs.neullabs.com/fastagentic/quickstart">Quickstart</a> •
-  <a href="https://docs.neullabs.com/fastagentic/examples">Examples</a>
+  <a href="https://docs.neullabs.com/fastagentic/examples">Examples</a> •
+  <a href="https://github.com/neul-labs/fastagentic">GitHub</a>
 </p>
 
 ---
@@ -119,11 +121,22 @@ fastagentic agent chat       # Interactive testing
 ## Contributing
 
 ```bash
-git clone https://github.com/neullabs/fastagentic
+git clone https://github.com/neul-labs/fastagentic
 cd fastagentic
 uv sync --extra dev
 uv run pytest tests/ -v
 ```
+
+## Part of the Neul Labs toolchain
+
+FastAgentic is part of the Neul Labs accelerators family. Explore the rest of the toolchain from [Neul Labs](https://www.neullabs.com):
+
+| Project | What it does |
+|---------|--------------|
+| [fast-litellm](https://fast-litellm.neullabs.com) | Drop-in Rust acceleration for LiteLLM. |
+| [fast-langgraph](https://fast-langgraph.neullabs.com) | Rust accelerators for LangGraph — up to 700x faster checkpoints. |
+| [fast-crewai](https://fast-crewai.neullabs.com) | Drop-in Rust acceleration for CrewAI. |
+| [fast-axolotl](https://fast-axolotl.neullabs.com) | Rust extensions for Axolotl fine-tuning — no OOM on large datasets. |
 
 ## License
 

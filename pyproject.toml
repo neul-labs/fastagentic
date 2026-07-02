@@ -1,13 +1,12 @@
 [project]
 name = "fastagentic"
 version = "1.2.2"
-description = "The deployment layer for agentic applications. Build agents with anything. Ship them with FastAgentic."
+description = "Build agents with any framework; ship them with FastAgentic."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [
-    { name = "Dipankar Sarkar", email = "me@dipankar.name" },
-    { name = "Neul Labs" }
+    { name = "Neul Labs", email = "contact@neullabs.com" }
 ]
 keywords = [
     "agents",
@@ -139,9 +138,9 @@ all = [
 fastagentic = "fastagentic.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/fastagentic/fastagentic"
-Documentation = "https://github.com/neul-labs/fastagentic"
-Repository = "https://github.com/fastagentic/fastagentic"
+Homepage = "https://fastagentic.neullabs.com"
+Documentation = "https://docs.neullabs.com/fastagentic"
+Repository = "https://github.com/neul-labs/fastagentic"
 
 [build-system]
 requires = ["hatchling"]
