@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import ExitStack
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from fastagentic.adapters.base import AdapterContext, BaseAdapter
@@ -143,7 +145,10 @@ class CrewAIAdapter(BaseAdapter):
             # Try native event bus streaming first (CrewAI 0.30+)
             import importlib.util
 
-            has_event_bus = importlib.util.find_spec("crewai.utilities.events") is not None
+            has_event_bus = (
+                importlib.util.find_spec("crewai.events") is not None
+                or importlib.util.find_spec("crewai.utilities.events") is not None
+            )
 
             if has_event_bus:
                 async for event in self._stream_with_event_bus(
@@ -297,29 +302,49 @@ class CrewAIAdapter(BaseAdapter):
         """Stream using CrewAI's native event bus for real-time token streaming."""
         from queue import Empty, Queue
 
-        from crewai.utilities.events import crewai_event_bus
+        try:
+            from crewai import events
+        except ImportError:
+            from crewai.utilities import events
+
+        bus = events.crewai_event_bus
+        # CrewAI shares a bus across runs and propagates the emitting context to handlers.
+        active = ContextVar("active_crew", default=False)
+
+        def kickoff() -> Any:
+            token = active.set(True)
+            try:
+                return self.crew.kickoff(inputs=input)
+            finally:
+                active.reset(token)
 
         # Queue for events from the event bus
         event_queue: Queue[dict[str, Any]] = Queue()
         done_event = asyncio.Event()
 
         # Event handlers
-        def on_llm_stream_chunk(event: Any) -> None:
+        def on_llm_stream_chunk(_source: Any, event: Any) -> None:
             """Handle LLM stream chunk events."""
+            if not active.get():
+                return
             chunk = getattr(event, "chunk", "")
             if chunk:
                 event_queue.put({"type": "token", "content": chunk})
 
-        def on_tool_use(event: Any) -> None:
+        def on_tool_use(_source: Any, event: Any) -> None:
             """Handle tool use events."""
+            if not active.get():
+                return
             tool_name = getattr(event, "tool_name", "unknown")
-            tool_input = getattr(event, "tool_input", {})
+            tool_input = getattr(event, "tool_args", getattr(event, "tool_input", {}))
             event_queue.put({"type": "tool_call", "name": tool_name, "input": tool_input})
 
-        def on_tool_result(event: Any) -> None:
+        def on_tool_result(_source: Any, event: Any) -> None:
             """Handle tool result events."""
+            if not active.get():
+                return
             tool_name = getattr(event, "tool_name", "unknown")
-            tool_output = getattr(event, "result", None)
+            tool_output = getattr(event, "output", getattr(event, "result", None))
             event_queue.put({"type": "tool_result", "name": tool_name, "output": tool_output})
 
         def on_task_complete(event: Any) -> None:
@@ -329,29 +354,22 @@ class CrewAIAdapter(BaseAdapter):
             event_queue.put({"type": "task_complete", "task_index": task_index, "agent": agent})
 
         try:
-            # Register event handlers using scoped handlers
-            with crewai_event_bus.scoped_handlers() as bus:
-                # Try to register for available event types
-                try:
-                    from crewai.utilities.events.llm_events import LLMStreamChunkEvent
-
-                    bus.on(LLMStreamChunkEvent)(on_llm_stream_chunk)
-                except (ImportError, AttributeError):
-                    pass
-
-                try:
-                    from crewai.utilities.events.tool_events import ToolUseEvent
-
-                    bus.on(ToolUseEvent)(on_tool_use)
-                except (ImportError, AttributeError):
-                    pass
-
-                try:
-                    from crewai.utilities.events.tool_events import ToolResultEvent
-
-                    bus.on(ToolResultEvent)(on_tool_result)
-                except (ImportError, AttributeError):
-                    pass
+            with ExitStack() as handlers:
+                # Older buses only provide a scoped registration context.
+                if not hasattr(bus, "off"):
+                    handlers.enter_context(bus.scoped_handlers())
+                for name, handler in (
+                    ("LLMStreamChunkEvent", on_llm_stream_chunk),
+                    ("ToolUsageStartedEvent", on_tool_use),
+                    ("ToolUsageFinishedEvent", on_tool_result),
+                    ("ToolUseEvent", on_tool_use),
+                    ("ToolResultEvent", on_tool_result),
+                ):
+                    event_type = getattr(events, name, None)
+                    if event_type is not None:
+                        bus.on(event_type)(handler)
+                        if hasattr(bus, "off"):
+                            handlers.callback(bus.off, event_type, handler)
 
                 # Yield crew start event
                 yield StreamEvent(
@@ -371,7 +389,7 @@ class CrewAIAdapter(BaseAdapter):
                     try:
                         return await loop.run_in_executor(
                             None,
-                            lambda: self.crew.kickoff(inputs=input),
+                            kickoff,
                         )
                     finally:
                         done_event.set()
