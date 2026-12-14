@@ -567,12 +567,17 @@ class S3CheckpointStore:
                 run_id = run_prefix.rstrip("/").split("/")[-1]
                 key = self._ckpt_key(run_id, checkpoint_id)
                 try:
+                    # S3 also reports success for a missing key in an unrelated run.
+                    manifest = await self._load_manifest(run_id)
+                    if not any(
+                        c["checkpoint_id"] == checkpoint_id for c in manifest["checkpoints"]
+                    ):
+                        continue
                     await self._client.delete_object(
                         Bucket=self._bucket,
                         Key=key,
                     )
                     # Update manifest
-                    manifest = await self._load_manifest(run_id)
                     manifest["checkpoints"] = [
                         c for c in manifest["checkpoints"] if c["checkpoint_id"] != checkpoint_id
                     ]
@@ -601,7 +606,7 @@ class S3CheckpointStore:
                 Delete={"Objects": objects_to_delete},
             )
 
-        return len(objects_to_delete)
+        return sum(obj["Key"] != self._manifest_key(run_id) for obj in objects_to_delete)
 
     async def cleanup_expired(self) -> int:
         """Clean up expired checkpoints."""
