@@ -2,6 +2,7 @@
 
 import tempfile
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -12,6 +13,8 @@ from fastagentic.checkpoint import (
     CheckpointMetadata,
     FileCheckpointStore,
     InMemoryCheckpointStore,
+    RedisCheckpointStore,
+    S3CheckpointStore,
 )
 from fastagentic.checkpoint.base import CheckpointStatus
 
@@ -636,3 +639,132 @@ class TestCheckpointConfig:
         assert config.checkpoint_interval == 5.0
         assert config.max_checkpoints_per_run == 10
         assert config.default_ttl_seconds == 3600
+
+
+class FakeRedis:
+    def __init__(self):
+        self.data = {}
+        self.index = {}
+        self.ttls = {}
+
+    async def set(self, key, value):
+        self.data[key] = value.encode()
+
+    async def setex(self, key, ttl, value):
+        await self.set(key, value)
+        await self.expire(key, ttl)
+
+    async def expire(self, key, ttl):
+        self.ttls[key] = ttl
+
+    async def get(self, key):
+        return self.data.get(key)
+
+    async def delete(self, key):
+        self.data.pop(key, None)
+        self.index.pop(key, None)
+        self.ttls.pop(key, None)
+
+    async def zadd(self, key, mapping):
+        self.index.setdefault(key, {}).update(mapping)
+
+    async def zrem(self, key, member):
+        self.index[key].pop(member, None)
+
+    async def zrange(self, key, start, end, reverse=False):
+        scores = self.index.get(key, {})
+        ids = sorted(scores, key=scores.__getitem__, reverse=reverse)
+        return [i.encode() for i in ids[start : None if end == -1 else end + 1]]
+
+    async def zrevrange(self, key, start, end):
+        return await self.zrange(key, start, end, reverse=True)
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects = {}
+
+    async def put_object(self, *, Bucket, Key, Body, **kwargs):
+        self.objects[Bucket, Key] = Body.encode()
+
+    async def get_object(self, *, Bucket, Key):
+        body = AsyncMock()
+        body.read.return_value = self.objects[Bucket, Key]
+        return {"Body": body}
+
+    async def delete_object(self, *, Bucket, Key):
+        # S3 succeeds even when the object does not exist.
+        self.objects.pop((Bucket, Key), None)
+
+    async def delete_objects(self, *, Bucket, Delete):
+        for obj in Delete["Objects"]:
+            await self.delete_object(Bucket=Bucket, Key=obj["Key"])
+
+    def get_paginator(self, operation):
+        assert operation == "list_objects_v2"
+        return self
+
+    async def paginate(self, *, Bucket, Prefix, Delimiter=None):
+        keys = [key for bucket, key in self.objects if bucket == Bucket and key.startswith(Prefix)]
+        if Delimiter:
+            prefixes = sorted({key.rsplit("/", 1)[0] + "/" for key in keys})
+            yield {"CommonPrefixes": [{"Prefix": p} for p in prefixes]}
+        else:
+            yield {"Contents": [{"Key": k} for k in keys]}
+
+
+class StoreContract:
+    @pytest.mark.asyncio
+    async def test_round_trip_and_order(self, store):
+        assert await store.load_latest("run") is None
+        for seq in (2, 3, 1):
+            checkpoint = Checkpoint(
+                metadata=CheckpointMetadata(run_id="run", sequence=seq), state={"step": seq}
+            )
+            await store.save(checkpoint)
+            assert (await store.load(checkpoint.checkpoint_id)).state == checkpoint.state
+        assert (await store.load_latest("run")).state == {"step": 3}
+        assert [m.sequence for m in await store.list_checkpoints("run")] == [3, 2, 1]
+        assert [m.sequence for m in await store.list_checkpoints("run", limit=2)] == [3, 2]
+
+    @pytest.mark.asyncio
+    async def test_delete_across_runs(self, store):
+        first = Checkpoint(metadata=CheckpointMetadata(run_id="a"))
+        second = Checkpoint(metadata=CheckpointMetadata(run_id="b"))
+        await store.save(first)
+        await store.save(second)
+        await store.delete(second.checkpoint_id)
+        assert await store.load(second.checkpoint_id) is None
+        assert await store.list_checkpoints("b") == []
+        assert (await store.load_latest("a")).checkpoint_id == first.checkpoint_id
+
+    @pytest.mark.asyncio
+    async def test_delete_run(self, store):
+        for seq in (1, 2):
+            checkpoint = Checkpoint(metadata=CheckpointMetadata(run_id="run", sequence=seq))
+            await store.save(checkpoint)
+        assert await store.delete_run("run") == 2
+        assert await store.load(checkpoint.checkpoint_id) is None
+        assert await store.list_checkpoints("run") == []
+        assert await store.delete_run("run") == 0
+
+
+class TestRedisCheckpointStore(StoreContract):
+    @pytest.fixture
+    def store(self):
+        return RedisCheckpointStore(FakeRedis())
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ttl", [None, 60])
+    async def test_ttl_on_record_and_index(self, ttl):
+        client = FakeRedis()
+        store = RedisCheckpointStore(client, ttl_seconds=ttl)
+        await store.save(Checkpoint(metadata=CheckpointMetadata(run_id="run")))
+        keys = client.data.keys() | client.index.keys()
+        assert client.ttls == (dict.fromkeys(keys, ttl) if ttl else {})
+
+
+class TestS3CheckpointStore(StoreContract):
+    @pytest.fixture
+    def store(self):
+        return S3CheckpointStore(client=FakeS3(), bucket="test")
