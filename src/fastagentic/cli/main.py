@@ -12,7 +12,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from fastagentic import __version__
+from fastagentic import App, __version__
 from fastagentic.cli.config_cli import config_app
 
 # Import command subgroups at module level to avoid circular imports
@@ -1081,76 +1081,61 @@ mcp_app = typer.Typer(help="MCP protocol commands")
 app.add_typer(mcp_app, name="mcp")
 
 
+def _load_mcp_app(app_path: str) -> App:
+    """Load the application named by a module:attribute CLI argument."""
+    module_path, _, attr_name = app_path.partition(":")
+    spec = importlib.util.spec_from_file_location(
+        module_path, f"{module_path.replace('.', '/')}.py"
+    )
+    if not spec or not spec.loader:
+        raise ImportError(f"Could not load module '{module_path}'")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_path] = module
+    spec.loader.exec_module(module)
+    return getattr(module, attr_name or "app")
+
+
+def _load_mcp_app_or_exit(app_path: str, diagnostics: Console) -> App:
+    try:
+        return _load_mcp_app(app_path)
+    except Exception as error:
+        diagnostics.print(f"[red]Error loading '{app_path}': {error}[/red]")
+        raise typer.Exit(1) from error
+
+
 @mcp_app.command("serve")
 def mcp_serve(
     app_path: Annotated[
         str,
-        typer.Argument(help="Path to the app module"),
+        typer.Argument(help="App module and attribute, relative to the working directory"),
     ] = "app:app",
 ) -> None:
-    """Run the app as an MCP server via stdio.
-
-    This enables the app to be used with MCP clients like
-    Claude Desktop, VS Code extensions, etc.
-
-    Example:
-        fastagentic mcp serve app:app
-
-    In claude_desktop_config.json:
-        {
-          "mcpServers": {
-            "my-agent": {
-              "command": "fastagentic",
-              "args": ["mcp", "serve", "app:app"]
-            }
-          }
-        }
-    """
+    """Run an MCP server over stdio. Stdout is reserved for JSON-RPC."""
     import asyncio
 
-    # Parse module:attribute format
-    if ":" in app_path:
-        module_path, attr_name = app_path.rsplit(":", 1)
-    else:
-        module_path = app_path
-        attr_name = "app"
+    from fastagentic.protocols.mcp_stdio import serve_stdio
 
+    diagnostics = Console(stderr=True)
+    app_instance = _load_mcp_app_or_exit(app_path, diagnostics)
     try:
-        # Import the module
-        spec = importlib.util.spec_from_file_location(
-            module_path, f"{module_path.replace('.', '/')}.py"
-        )
-        if spec and spec.loader:
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[module_path] = module
-            spec.loader.exec_module(module)
-            app_instance = getattr(module, attr_name)
-
-            # Run stdio transport
-            from fastagentic.protocols.mcp_stdio import serve_stdio
-
-            asyncio.run(serve_stdio(app_instance))
-        else:
-            console.print(f"[red]Error: Could not load module '{app_path}'[/red]")
-            raise typer.Exit(1)
-
-    except FileNotFoundError:
-        console.print(f"[red]Error: Could not find module '{app_path}'[/red]")
-        raise typer.Exit(1)
-    except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
-        raise typer.Exit(1)
+        asyncio.run(serve_stdio(app_instance))
+    except Exception as error:
+        diagnostics.print(f"[red]MCP server failed: {error}[/red]")
+        raise typer.Exit(1) from error
 
 
 @mcp_app.command("validate")
 def mcp_validate(
-    _app_path: Annotated[
-        str,
-        typer.Argument(help="Path to the app module"),
-    ] = "app:app",
+    app_path: Annotated[
+        str | None,
+        typer.Argument(help="App module and attribute, relative to the working directory"),
+    ] = None,
 ) -> None:
     """Validate MCP schema compliance."""
     from fastagentic.decorators import get_prompts, get_resources, get_tools
+
+    if app_path is not None:
+        _load_mcp_app_or_exit(app_path, console)
 
     console.print("[bold blue]Validating MCP schema...[/bold blue]")
 
@@ -1164,7 +1149,7 @@ def mcp_validate(
             errors.append(f"Tool '{name}' is missing name")
         if not tool_defn.description:
             warnings.append(f"Tool '{name}' is missing description")
-        if not tool_defn.inputSchema:
+        if not tool_defn.parameters:
             errors.append(f"Tool '{name}' is missing inputSchema")
 
     # Validate resources
@@ -1235,10 +1220,10 @@ def mcp_schema(
 
 @mcp_app.command("export")
 def mcp_export(
-    _app_path: Annotated[
-        str,
-        typer.Argument(help="Path to the app module"),
-    ] = "app:app",
+    app_path: Annotated[
+        str | None,
+        typer.Argument(help="App module and attribute, relative to the working directory"),
+    ] = None,
     output: Annotated[
         Path,
         typer.Option("--output", "-o", help="Output file path"),
@@ -1253,6 +1238,9 @@ def mcp_export(
 
     from fastagentic.decorators import get_prompts, get_resources, get_tools
 
+    if app_path is not None:
+        _load_mcp_app_or_exit(app_path, console)
+
     tools = get_tools()
     resources = get_resources()
     prompts = get_prompts()
@@ -1265,7 +1253,7 @@ def mcp_export(
             {
                 "name": name,
                 "description": tool_defn.description,
-                "inputSchema": tool_defn.inputSchema,
+                "inputSchema": tool_defn.parameters,
             }
             for name, (tool_defn, _) in tools.items()
         ],
@@ -1274,7 +1262,7 @@ def mcp_export(
                 "name": name,
                 "uri": resource_defn.uri,
                 "description": resource_defn.description,
-                "mimeType": resource_defn.mimeType,
+                "mimeType": resource_defn.mime_type,
             }
             for name, (resource_defn, _) in resources.items()
         ],
@@ -1282,12 +1270,7 @@ def mcp_export(
             {
                 "name": name,
                 "description": prompt_defn.description,
-                "arguments": [
-                    {"name": arg.name, "description": arg.description, "required": arg.required}
-                    for arg in (prompt_defn.arguments or [])
-                ]
-                if prompt_defn.arguments
-                else [],
+                "arguments": prompt_defn.arguments,
             }
             for name, (prompt_defn, _) in prompts.items()
         ],
@@ -1317,10 +1300,10 @@ def mcp_call(
         str,
         typer.Argument(help="Name of the tool to call"),
     ],
-    _app_path: Annotated[
-        str,
-        typer.Argument(help="Path to the app module"),
-    ] = "app:app",
+    app_path: Annotated[
+        str | None,
+        typer.Argument(help="App module and attribute, relative to the working directory"),
+    ] = None,
     input_json: Annotated[
         str | None,
         typer.Option("--input", "-i", help="Input JSON string"),
@@ -1334,6 +1317,9 @@ def mcp_call(
     import json
 
     from fastagentic.decorators import get_tools
+
+    if app_path is not None:
+        _load_mcp_app_or_exit(app_path, console)
 
     tools = get_tools()
 
@@ -1367,8 +1353,11 @@ def mcp_call(
 
     try:
         import asyncio
+        import inspect
 
-        result = asyncio.run(tool_fn(**input_data))
+        result = tool_fn(**input_data)
+        if inspect.iscoroutine(result):
+            result = asyncio.run(result)
         console.print("\n[bold]Result:[/bold]")
         if isinstance(result, str):
             console.print(result)
@@ -1376,7 +1365,7 @@ def mcp_call(
             console.print(json.dumps(result, indent=2, default=str))
     except TypeError as e:
         console.print(f"[red]Invalid arguments: {e}[/red]")
-        console.print(f"Expected input schema: {json.dumps(tool_defn.inputSchema, indent=2)}")
+        console.print(f"Expected input schema: {json.dumps(tool_defn.parameters, indent=2)}")
         raise typer.Exit(1)
     except Exception as e:
         console.print(f"[red]Error calling tool: {e}[/red]")
@@ -1387,47 +1376,11 @@ def mcp_call(
 def mcp_stdio(
     app_path: Annotated[
         str,
-        typer.Argument(help="Path to the app module"),
+        typer.Argument(help="App module and attribute, relative to the working directory"),
     ] = "app:app",
 ) -> None:
-    """Run interactive stdio session for MCP.
-
-    This is an alias for 'mcp serve' for compatibility.
-    """
-    # Re-use the serve command logic
-    import asyncio
-
-    # Parse module:attribute format
-    if ":" in app_path:
-        module_path, attr_name = app_path.rsplit(":", 1)
-    else:
-        module_path = app_path
-        attr_name = "app"
-
-    try:
-        spec = importlib.util.spec_from_file_location(
-            module_path, f"{module_path.replace('.', '/')}.py"
-        )
-        if spec and spec.loader:
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[module_path] = module
-            spec.loader.exec_module(module)
-            app_instance = getattr(module, attr_name)
-
-            from fastagentic.protocols.mcp_stdio import serve_stdio
-
-            console.print("[bold green]Starting MCP stdio session...[/bold green]")
-            console.print("[dim]Press Ctrl+C to exit[/dim]")
-            asyncio.run(serve_stdio(app_instance))
-        else:
-            console.print(f"[red]Error: Could not load module '{app_path}'[/red]")
-            raise typer.Exit(1)
-    except FileNotFoundError:
-        console.print(f"[red]Error: Could not find module '{app_path}'[/red]")
-        raise typer.Exit(1)
-    except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
-        raise typer.Exit(1)
+    """Alias for 'mcp serve'."""
+    mcp_serve(app_path)
 
 
 # Agent CLI commands

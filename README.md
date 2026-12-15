@@ -115,7 +115,7 @@ fastagentic agent chat       # Interactive testing
 - [Getting Started](https://docs.neullabs.com/fastagentic/quickstart) — Up and running in 5 minutes
 - [Adapters](https://docs.neullabs.com/fastagentic/adapters) — Connect any framework
 - [Checkpointing](https://docs.neullabs.com/fastagentic/checkpoint) — Resume long-running agents
-- [MCP Protocol](https://docs.neullabs.com/fastagentic/protocols/mcp) — Tool sharing standard
+- [MCP Protocol](https://docs.neullabs.com/fastagentic/protocols/mcp) — Tool sharing standard and [MCP host setup](docs/protocols/mcp.md#connect-from-an-mcp-host)
 - [Deployment](https://docs.neullabs.com/fastagentic/deployment) — Docker, Kubernetes, cloud
 
 ## Contributing
