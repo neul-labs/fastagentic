@@ -321,7 +321,7 @@ class MCPStdioTransport:
 
         if method == "initialize":
             await self._handle_initialize(message.id, message.params)
-        elif method == "initialized":
+        elif method in {"notifications/initialized", "initialized"}:
             # Notification, no response needed
             pass
         elif method == "tools/list":

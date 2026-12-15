@@ -313,38 +313,27 @@ configure_mcp_auth(
 
 ## Transports
 
-### HTTP Transport
+### HTTP API
 
-Default for web clients:
-
-```python
-# Served at /mcp/* endpoints
-configure_mcp(app, http_enabled=True)
-```
-
-### Stdio Transport
-
-For local agent hosting (Claude Desktop, etc.):
+FastAgentic's web app exposes the `/mcp/*` HTTP routes listed above by default. From the repository root:
 
 ```bash
-# Run with stdio transport
-fastagentic run --stdio
-
-# Or programmatically
-python -m fastagentic.mcp.stdio
+uv sync
+uv run --no-sync fastagentic run examples.simple_app:app --host 127.0.0.1 --port 8000
 ```
 
-### Streamable HTTP (SSE)
+For example, open `http://127.0.0.1:8000/mcp/schema` to inspect the example app's tools. These individual routes are not a single MCP Streamable HTTP endpoint. Don't enter `http://localhost:8000/mcp` as a server URL in an MCP host. Use stdio for the local host setups below.
 
-For long-running operations:
+### Stdio transport
 
-```python
-@tool(stream=True)
-async def generate_report(params: ReportParams):
-    async for chunk in generate_chunks(params):
-        yield {"type": "progress", "data": chunk}
-    yield {"type": "complete", "data": final_report}
+From the repository root, run:
+
+```bash
+uv sync
+uv run --no-sync fastagentic mcp serve examples.simple_app:app
 ```
+
+`examples.simple_app:app` resolves to `examples/simple_app.py` and its `app` object. Run from the directory containing that module path. `mcp stdio` is an alias for `mcp serve`, with no extra flags. Both commands wait for JSON-RPC messages on stdin; a quiet terminal is expected. Keep app diagnostics on stderr so they don't interfere with stdout.
 
 ## Schema Generation
 
@@ -374,48 +363,87 @@ class TicketInput(BaseModel):
 
 ## Testing MCP
 
+From the repository root, validate the demo application's registrations and export its manifest:
+
 ```bash
-# Validate MCP schema
-fastagentic mcp validate
-
-# Test tool execution
-fastagentic mcp call summarize_text --input '{"text": "..."}'
-
-# Interactive stdio session
-fastagentic mcp stdio --interactive
-
-# Generate MCP manifest
-fastagentic mcp manifest > mcp.json
+uv run --no-sync fastagentic mcp validate examples.simple_app:app
+uv run --no-sync fastagentic mcp export examples.simple_app:app --output mcp_manifest.json
 ```
 
-## Claude Desktop Integration
+To call a tool without shell-specific JSON quoting, save the following as `greet-input.json`:
 
-Configure Claude Desktop to use your FastAgentic server:
+```json
+{"name": "Ada"}
+```
+
+```bash
+uv run --no-sync fastagentic mcp call greet examples.simple_app:app --file greet-input.json
+```
+
+The result should include `Hello, Ada! Welcome to FastAgentic.` No API key is required by this example.
+
+## Connect from an MCP host
+
+Run `uv sync` in the FastAgentic checkout first. Replace `C:/path/to/fastagentic` in the examples with its absolute path (use `/path/to/fastagentic` on macOS or Linux). The `--directory` argument makes startup independent of the client's working directory. If the host can't find `uv`, use the full path to `uv.exe` on Windows or `uv` on other systems. Merge the example entry into your existing configuration instead of replacing it.
+
+### Claude Code
+
+Run this in the project where you want the tool available. The local scope applies to your user in that project:
+
+```bash
+claude mcp add --transport stdio --scope local fastagentic -- uv --directory "C:/path/to/fastagentic" run --no-sync fastagentic mcp serve examples.simple_app:app
+```
+
+See the [Claude Code MCP guide](https://code.claude.com/docs/en/mcp).
+
+### Claude Desktop and Cursor
+
+In Claude Desktop, edit the local MCP configuration from **Settings → Developer → Edit Config**. In Cursor, add the entry to `.cursor/mcp.json` for your project.
 
 ```json
 {
   "mcpServers": {
-    "my-agent": {
-      "command": "fastagentic",
-      "args": ["run", "--stdio"],
-      "cwd": "/path/to/project"
+    "fastagentic": {
+      "command": "uv",
+      "args": ["--directory", "C:/path/to/fastagentic", "run", "--no-sync", "fastagentic", "mcp", "serve", "examples.simple_app:app"]
     }
   }
 }
 ```
 
-Or via HTTP:
+See the [Claude Desktop guide](https://modelcontextprotocol.io/docs/develop/connect-local-servers) and [Cursor MCP guide](https://cursor.com/docs/context/mcp).
+
+### VS Code
+
+Add the entry to `.vscode/mcp.json` in the workspace:
 
 ```json
 {
-  "mcpServers": {
-    "my-agent": {
-      "url": "http://localhost:8000/mcp",
-      "transport": "http"
+  "servers": {
+    "fastagentic": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["--directory", "C:/path/to/fastagentic", "run", "--no-sync", "fastagentic", "mcp", "serve", "examples.simple_app:app"]
     }
   }
 }
 ```
+
+See the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+
+### Codex CLI
+
+Add this server to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.fastagentic]
+command = "uv"
+args = ["--directory", "C:/path/to/fastagentic", "run", "--no-sync", "fastagentic", "mcp", "serve", "examples.simple_app:app"]
+```
+
+See the [Codex MCP guide](https://developers.openai.com/codex/mcp).
+
+After adding the server, reload or restart the client if needed, allow it to start the local server, and look for the example tools `greet` and `add_numbers`. If they are missing, check the server's working directory, the location of `uv`, and whether `uv sync` completed successfully.
 
 ## Next Steps
 
