@@ -102,7 +102,7 @@ podAnnotations:
 # Health checks
 livenessProbe:
   httpGet:
-    path: /health/live
+    path: /health
     port: 8000
   initialDelaySeconds: 10
   periodSeconds: 30
@@ -111,7 +111,7 @@ livenessProbe:
 
 readinessProbe:
   httpGet:
-    path: /health/ready
+    path: /ready
     port: 8000
   initialDelaySeconds: 5
   periodSeconds: 10
@@ -120,7 +120,7 @@ readinessProbe:
 
 startupProbe:
   httpGet:
-    path: /health/startup
+    path: /ready
     port: 8000
   initialDelaySeconds: 5
   periodSeconds: 5
@@ -217,13 +217,13 @@ spec:
               memory: 2Gi
           livenessProbe:
             httpGet:
-              path: /health/live
+              path: /health
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
-              path: /health/ready
+              path: /ready
               port: 8000
             initialDelaySeconds: 5
             periodSeconds: 10
@@ -457,3 +457,12 @@ spec:
 - [Serverless Deployment](serverless.md) - AWS Lambda, Cloud Run
 - [Environment Variables](../configuration/environment-vars.md) - Configuration reference
 - [Alerting](../observability/alerting.md) - Alert rules
+
+### Validate chart changes
+
+The runtime exposes `/health` for liveness and `/ready` for readiness and startup.
+Before submitting chart changes, run `helm lint charts/runtime` and validate
+`helm template runtime charts/runtime` with `kubeconform -strict`. With Helm,
+pytest, and PyYAML installed, `python -m pytest tests/test_helm_chart.py` checks
+that rendered probes match the health routes registered by the runtime. The
+Runtime chart workflow runs these checks for chart and health-route changes.
