@@ -3,7 +3,7 @@
 {{- $svcPort := .Values.service.port -}}
 {{- if and .Values.ingress.className (not (semverCompare ">=1.19-0" .Capabilities.KubeVersion.GitVersion)) }}
   {{- if not (hasKey .Values.ingress.annotations "kubernetes.io/ingress.class") }}
-  {{- .Values.ingress.annotations = merge (dict "kubernetes.io/ingress.class" .Values.ingress.className) .Values.ingress.annotations }}
+  {{- $_ := set .Values.ingress "annotations" (merge (dict "kubernetes.io/ingress.class" .Values.ingress.className) .Values.ingress.annotations) }}
   {{- end }}
 {{- end }}
 {{- if semverCompare ">=1.19-0" .Capabilities.KubeVersion.GitVersion -}}
