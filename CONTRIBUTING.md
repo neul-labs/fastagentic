@@ -207,6 +207,12 @@ Comment on an issue to claim it before you start, so nobody duplicates the work.
 
 If you'd like ongoing guidance while you contribute, see the [Open Source Mentorship Programme](https://github.com/orgs/neul-labs/discussions/1). The organization-wide [contributing guide](https://github.com/neul-labs/.github/blob/main/CONTRIBUTING.md) and [code of conduct](https://github.com/neul-labs/.github/blob/main/CODE_OF_CONDUCT.md) also apply.
 
+## Releasing
+
+Maintainers only. Add the release's entries under a new `## [X.Y.Z] - YYYY-MM-DD` heading in `CHANGELOG.md`, bump `version` in `pyproject.toml`, and merge that to `main`.
+CI then tags the commit `vX.Y.Z` and starts the release workflow; you can also tag and push it yourself (`git tag vX.Y.Z && git push origin vX.Y.Z`).
+The release workflow publishes to PyPI and creates the GitHub Release with that `CHANGELOG.md` section as its notes. It stops before publishing if `CHANGELOG.md` has no section for the tag.
+
 ## License
 
 By contributing, you agree that your contributions will be licensed under the MIT License.
