@@ -86,6 +86,57 @@ LangGraph-Specific
   └──────────────┘
 ```
 
+## Where hooks run
+
+FastAgentic dispatches hooks at these points. A hook that returns
+`HookResult.reject(...)` stops the action. A hook that raises also stops it:
+hooks fail closed.
+
+| Hook | Dispatched by | On reject |
+|------|---------------|-----------|
+| `on_request` | every `@agent_endpoint` route | HTTP 403, the agent does not run |
+| `on_response` | every `@agent_endpoint` route | HTTP 403, the result is not returned |
+| `on_error` | every `@agent_endpoint` route and `App.call_tool` | the error response is returned |
+| `on_tool_call` | `App.call_tool`, the MCP HTTP and stdio servers, LangChain/LangGraph tools | the tool does not run (HTTP 403 or an MCP error result) |
+| `on_tool_result` | same as `on_tool_call` | the result is not returned |
+| `on_llm_start` | LangChain and LangGraph adapters, `dispatch_llm_call` | the model is not called |
+| `on_llm_end` | LangChain and LangGraph adapters, `dispatch_llm_call` | the response is not returned |
+| `on_node_enter` / `on_node_exit` | LangGraph adapter | the run stops |
+| `on_checkpoint` / `on_resume` | adapter checkpoint and resume path | the run stops |
+| `on_startup` / `on_shutdown` | app lifespan | n/a |
+
+`HookResult.skip(...)` on `on_request`, `on_tool_call`, `on_llm_start` and
+`on_node_enter` means the action does not happen, so it is enforced like a
+rejection.
+
+A rejection raises `fastagentic.hooks.HookRejectedError` in Python code
+(for example from `App.call_tool`).
+
+### Not dispatched yet
+
+`on_retry`, `on_memory_add`, `on_memory_search` and the CrewAI
+`on_agent_*` / `on_task_*` hooks have no dispatch point yet. The
+PydanticAI, CrewAI, AutoGen, DSPy, LlamaIndex and Semantic Kernel adapters
+do not dispatch `on_llm_*` or `on_node_*` yet. FastAgentic warns with a
+`RuntimeWarning` when such a hook is registered, so a guardrail never fails
+open in silence. In your own agent code, wrap an LLM call in
+`dispatch_llm_call` to run the LLM hooks around it:
+
+```python
+from fastagentic.hooks import dispatch_llm_call
+
+reply = await dispatch_llm_call(
+    ctx,                                   # the AgentContext of the run
+    lambda messages: client.chat(messages=messages),
+    messages=[{"role": "user", "content": question}],
+    model="my-model",
+)
+```
+
+Through LangChain callbacks a hook cannot replace data, so a
+`HookResult.modify(...)` from `on_llm_*`, `on_tool_*` or `on_node_*` stops
+the run there instead of passing the unmodified data on.
+
 ## Hook Types
 
 ### Lifecycle Hooks

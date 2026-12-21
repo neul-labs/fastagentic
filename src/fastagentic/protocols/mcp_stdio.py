@@ -189,18 +189,26 @@ class MCPStdioTransport:
             await self._send_error(id, -32601, f"Tool not found: {tool_name}")
             return
 
-        _, func = tools[tool_name]
+        from fastagentic.hooks.dispatch import HookRejectedError
 
         try:
-            if asyncio.iscoroutinefunction(func):
-                result = await func(**arguments)
-            else:
-                result = func(**arguments)
+            # Call the tool between the on_tool_call / on_tool_result hooks.
+            result = await self.app.call_tool(tool_name, arguments)
 
             # Format as MCP tool result
             content = [{"type": "text", "text": str(result)}]
             await self._send_result(id, {"content": content})
 
+        except HookRejectedError as e:
+            await self._send_result(
+                id,
+                {
+                    "content": [
+                        {"type": "text", "text": f"Rejected by hook ({e.event}): {e.reason}"}
+                    ],
+                    "isError": True,
+                },
+            )
         except Exception as e:
             await self._send_result(
                 id,

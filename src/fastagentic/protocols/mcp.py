@@ -12,6 +12,7 @@ from fastapi import Path, Request
 from fastapi.responses import JSONResponse
 
 from fastagentic.decorators import get_prompts, get_resources, get_tools
+from fastagentic.hooks.dispatch import HookRejectedError
 
 if TYPE_CHECKING:
     from fastagentic.app import App
@@ -140,11 +141,9 @@ def configure_mcp(
                         content={"error": f"Unexpected arguments: {', '.join(sorted(unexpected))}"},
                     )
 
-            # Call the tool function
-            if hasattr(func, "__wrapped__"):
-                result = await func.__wrapped__(**arguments)
-            else:
-                result = await func(**arguments)
+            # Call the tool between the on_tool_call / on_tool_result hooks.
+            # A rejecting hook stops the call (HookRejectedError below).
+            result = await app.call_tool(tool_name, arguments)
 
             # Format result as MCP content
             if isinstance(result, dict):
@@ -156,6 +155,15 @@ def configure_mcp(
                 content_entry = {"type": "text", "text": str(result)}
 
             return JSONResponse(content={"content": [content_entry]})
+        except HookRejectedError as e:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "error": "Rejected by hook",
+                    "event": e.event,
+                    "message": e.reason,
+                },
+            )
         except Exception as e:
             return JSONResponse(
                 status_code=500,

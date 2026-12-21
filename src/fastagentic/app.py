@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import uuid
+import warnings
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
@@ -17,6 +19,15 @@ from sse_starlette.sse import EventSourceResponse
 
 from fastagentic.context import AgentContext, RunContext, UserInfo
 from fastagentic.decorators import get_endpoints, get_prompts, get_resources, get_tools
+from fastagentic.hooks.base import HookContext, HookResult, get_registered_hooks
+from fastagentic.hooks.dispatch import (
+    FRAMEWORK_EVENTS,
+    HookRejectedError,
+    dispatch_hook,
+    hook_context_for,
+    overridden_events,
+    warn_undispatched,
+)
 
 if TYPE_CHECKING:
     from fastagentic.hooks.base import Hook
@@ -131,7 +142,9 @@ class App:
             db_max_overflow=_db_overflow,
         )
 
-        self._hooks: list[Hook] = list(hooks) if hooks else []
+        self._hooks: list[Hook] = []
+        for h in hooks or []:
+            self.add_hook(h)
         self._memory = memory
         self._session_memory = session_memory
         self._durable_store: Any = None  # Will be initialized on startup
@@ -443,28 +456,38 @@ class App:
     ) -> None:
         """Create a FastAPI route for an agent endpoint."""
         runnable = getattr(func, "_fastagentic_runnable", None)
+        self._warn_framework_hooks(path, runnable)
 
         if defn.stream:
             # Streaming endpoint returns SSE
-            @self._fastapi.post(path, name=defn.name)
             async def stream_endpoint(
                 request: Request,
                 body: defn.input_model if defn.input_model else dict,  # type: ignore
                 _func: Callable[..., Any] = func,
                 _runnable: Any = runnable,
                 _defn: Any = defn,
-            ) -> EventSourceResponse:
+            ) -> Response:
                 run_id = str(uuid.uuid4())
                 ctx = self._create_context(run_id, path, request)
+                hctx = hook_context_for(ctx, request=body)
+
+                try:
+                    await self.dispatch_hook("on_request", hctx)
+                except HookRejectedError as e:
+                    return self._rejected_response(e)
+                _body = hctx.request
 
                 async def event_generator() -> AsyncIterator[dict[str, Any]]:
                     try:
                         if _runnable and hasattr(_runnable, "stream"):
-                            async for event in _runnable.stream(body, ctx):
+                            async for event in _runnable.stream(_body, ctx):
                                 yield {"event": event.type.value, "data": event.model_dump_json()}
                         else:
                             # Run the function directly
-                            result = await _func(body, ctx=ctx)
+                            result = await _func(_body, ctx=ctx)
+                            hctx.response = result
+                            await self.dispatch_hook("on_response", hctx)
+                            result = hctx.response
                             yield {
                                 "event": "done",
                                 "data": (
@@ -473,14 +496,25 @@ class App:
                                     else str(result)
                                 ),
                             }
+                    except HookRejectedError as e:
+                        yield {
+                            "event": "error",
+                            "data": f"Rejected by hook ({e.event}): {e.reason}",
+                        }
                     except Exception as e:
                         logger.exception("Error in stream endpoint", error=str(e))
+                        hctx.error = e
+                        try:
+                            await self.dispatch_hook("on_error", hctx)
+                        except Exception:
+                            logger.exception("on_error hook failed")
                         yield {"event": "error", "data": "Internal server error"}
 
                 return EventSourceResponse(event_generator())
+
+            self._add_endpoint_route(path, defn, stream_endpoint)
         else:
             # Non-streaming endpoint returns JSON
-            @self._fastapi.post(path, name=defn.name)
             async def invoke_endpoint(
                 request: Request,
                 body: defn.input_model if defn.input_model else dict,  # type: ignore
@@ -490,22 +524,85 @@ class App:
             ) -> Response:
                 run_id = str(uuid.uuid4())
                 ctx = self._create_context(run_id, path, request)
+                hctx = hook_context_for(ctx, request=body)
 
                 try:
+                    await self.dispatch_hook("on_request", hctx)
                     if _runnable and hasattr(_runnable, "invoke"):
-                        result = await _runnable.invoke(body, ctx)
+                        result = await _runnable.invoke(hctx.request, ctx)
                     else:
-                        result = await _func(body, ctx=ctx)
+                        result = await _func(hctx.request, ctx=ctx)
+
+                    hctx.response = result
+                    await self.dispatch_hook("on_response", hctx)
+                    result = hctx.response
 
                     if hasattr(result, "model_dump"):
                         return JSONResponse(content=result.model_dump())
                     return JSONResponse(content={"result": result})
+                except HookRejectedError as e:
+                    return self._rejected_response(e)
                 except Exception as e:
                     logger.exception("Error in endpoint", error=str(e))
+                    hctx.error = e
+                    try:
+                        await self.dispatch_hook("on_error", hctx)
+                    except Exception:
+                        logger.exception("on_error hook failed")
                     return JSONResponse(
                         status_code=500,
                         content={"error": "Internal server error"},
                     )
+
+            self._add_endpoint_route(path, defn, invoke_endpoint)
+
+    def _add_endpoint_route(self, path: str, defn: Any, endpoint: Callable[..., Any]) -> None:
+        """Register an endpoint route with a resolved request body type.
+
+        This module uses ``from __future__ import annotations``, so the body
+        annotation is a string FastAPI cannot resolve, and it would read the
+        body as a missing query parameter. Set the real type before
+        registering the route.
+        """
+        endpoint.__annotations__["body"] = defn.input_model if defn.input_model else dict
+        self._fastapi.post(path, name=defn.name)(endpoint)
+
+    @staticmethod
+    def _rejected_response(error: HookRejectedError) -> JSONResponse:
+        """Build the HTTP response for an action a hook rejected."""
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "Rejected by hook",
+                "event": error.event,
+                "message": error.reason,
+            },
+        )
+
+    def _warn_framework_hooks(self, path: str, runnable: Any) -> None:
+        """Warn when LLM or node hooks cannot run for an endpoint's runnable.
+
+        ``on_llm_*`` and ``on_node_*`` need a hook point inside the agent
+        framework. Adapters that provide one set
+        ``dispatches_framework_hooks = True``.
+        """
+        if runnable is not None and getattr(runnable, "dispatches_framework_hooks", False):
+            return
+        events: set[str] = set()
+        for h in self._hooks:
+            events |= overridden_events(h) & FRAMEWORK_EVENTS
+        events |= {e for e in FRAMEWORK_EVENTS if get_registered_hooks(e)}
+        if not events:
+            return
+        kind = type(runnable).__name__ if runnable is not None else "a plain function"
+        message = (
+            f"Endpoint {path} is served by {kind}, which does not dispatch "
+            f"{', '.join(sorted(events))}. Those hooks will not run for it. "
+            "Use the LangChain or LangGraph adapter, or wrap LLM calls in "
+            "fastagentic.hooks.dispatch_llm_call(...)."
+        )
+        logger.warning("framework_hooks_not_dispatched", endpoint=path, events=sorted(events))
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
 
     def _create_context(
         self,
@@ -570,9 +667,75 @@ class App:
 
         return None
 
+    @property
+    def hooks(self) -> list[Hook]:
+        """The Hook instances registered on this app, in dispatch order."""
+        return list(self._hooks)
+
     def add_hook(self, hook: Hook) -> None:
-        """Add a hook to the application."""
+        """Add a hook to the application.
+
+        Warns loudly if the hook implements an event that FastAgentic does
+        not dispatch, so a guardrail never fails open in silence.
+        """
+        warn_undispatched(overridden_events(hook), source=type(hook).__name__)
         self._hooks.append(hook)
+
+    async def dispatch_hook(self, event: str, ctx: HookContext) -> HookResult:
+        """Run this app's hooks (and ``@hook`` functions) for ``event``.
+
+        Raises:
+            HookRejectedError: A hook rejected the action.
+        """
+        return await dispatch_hook(event, ctx, self._hooks)
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        ctx: AgentContext | None = None,
+        run_id: str | None = None,
+        endpoint: str = "",
+    ) -> Any:
+        """Call a registered ``@tool`` between the tool hooks.
+
+        Runs ``on_tool_call`` first. If a hook rejects (or skips) the call,
+        the tool does not run and :class:`HookRejectedError` is raised. A
+        ``MODIFY`` result replaces the arguments. After the tool returns,
+        ``on_tool_result`` runs and may replace or reject the result.
+
+        Raises:
+            KeyError: No tool with that name is registered.
+            HookRejectedError: A hook rejected the call or its result.
+        """
+        tools = get_tools()
+        if name not in tools:
+            raise KeyError(name)
+        _defn, func = tools[name]
+
+        hctx = hook_context_for(
+            ctx,
+            run_id=run_id or str(uuid.uuid4()),
+            endpoint=endpoint,
+            tool_name=name,
+            tool_input=dict(arguments or {}),
+        )
+        await self.dispatch_hook("on_tool_call", hctx)
+
+        tool_args = hctx.tool_input if isinstance(hctx.tool_input, dict) else {}
+        try:
+            result = func(**tool_args)
+            if inspect.isawaitable(result):
+                result = await result
+        except Exception as e:
+            hctx.error = e
+            await self.dispatch_hook("on_error", hctx)
+            raise
+
+        hctx.tool_output = result
+        await self.dispatch_hook("on_tool_result", hctx)
+        return hctx.tool_output
 
     # FastAPI method proxies for convenience
     def get(self, path: str, **kwargs: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:

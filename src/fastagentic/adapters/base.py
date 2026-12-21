@@ -110,6 +110,13 @@ class BaseAdapter(ABC):
             state: The state to checkpoint
             ctx: The adapter context
         """
+        from fastagentic.hooks.dispatch import app_hooks, dispatch_hook, has_hooks, hook_context_for
+
+        hooks = app_hooks(ctx.agent_ctx)
+        if has_hooks("on_checkpoint", hooks):
+            hctx = hook_context_for(ctx.agent_ctx)
+            hctx.metadata["checkpoint"] = state
+            await dispatch_hook("on_checkpoint", hctx, hooks)
         ctx.agent_ctx.run.add_checkpoint(state)
 
     async def on_resume(self, ctx: AdapterContext) -> dict[str, Any] | None:
@@ -124,4 +131,18 @@ class BaseAdapter(ABC):
             The checkpoint state to resume from, or None if no checkpoint
         """
         checkpoints = ctx.agent_ctx.run.checkpoints
-        return checkpoints[-1] if checkpoints else None
+        checkpoint = checkpoints[-1] if checkpoints else None
+        if checkpoint is not None:
+            from fastagentic.hooks.dispatch import (
+                app_hooks,
+                dispatch_hook,
+                has_hooks,
+                hook_context_for,
+            )
+
+            hooks = app_hooks(ctx.agent_ctx)
+            if has_hooks("on_resume", hooks):
+                hctx = hook_context_for(ctx.agent_ctx)
+                hctx.metadata["checkpoint"] = checkpoint
+                await dispatch_hook("on_resume", hctx, hooks)
+        return checkpoint

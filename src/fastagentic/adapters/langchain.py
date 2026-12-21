@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
+from fastagentic.adapters._langchain_hooks import hook_callbacks
 from fastagentic.adapters.base import AdapterContext, BaseAdapter
 from fastagentic.types import StreamEvent, StreamEventType
 
@@ -37,6 +38,9 @@ class LangChainAdapter(BaseAdapter):
         async def analyze(input: AnalyzeInput) -> AnalyzeOutput:
             ...
     """
+
+    #: on_llm_*, on_node_* and tool hooks run through a LangChain callback handler.
+    dispatches_framework_hooks = True
 
     def __init__(
         self,
@@ -91,7 +95,7 @@ class LangChainAdapter(BaseAdapter):
                 "run_id": adapter_ctx.run_id,
                 **adapter_ctx.metadata,
             },
-            "callbacks": [],
+            "callbacks": hook_callbacks(adapter_ctx.agent_ctx),
         }
 
         result = await self.runnable.ainvoke(input, config=config)
@@ -147,6 +151,7 @@ class LangChainAdapter(BaseAdapter):
                 "run_id": adapter_ctx.run_id,
                 **adapter_ctx.metadata,
             },
+            "callbacks": hook_callbacks(adapter_ctx.agent_ctx),
         }
 
         # Track accumulated state for checkpointing
