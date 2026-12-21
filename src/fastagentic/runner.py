@@ -17,9 +17,10 @@ Example:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import Enum
@@ -447,6 +448,58 @@ async def run(
     return result
 
 
+def _qualified_name(obj: Any) -> str:
+    module = getattr(obj, "__module__", None) or type(obj).__module__
+    name = getattr(obj, "__qualname__", None) or type(obj).__qualname__
+    return f"{module}.{name}"
+
+
+def hooks_fingerprint(hooks: Sequence[Any] | None = None) -> str:
+    """Fingerprint the hooks that guard a run.
+
+    Covers functions registered with ``@hook(...)`` and any Hook instances
+    passed in. Adding, removing or replacing a hook changes the fingerprint.
+    It identifies hooks by class or function name; pass
+    ``policy_fingerprint`` to :func:`run_opaque` to cover hook or policy
+    configuration too.
+    """
+    from fastagentic.hooks.base import _hook_registry
+
+    parts: list[str] = []
+    for event in sorted(_hook_registry):
+        for func in _hook_registry[event]:
+            parts.append(f"{event}:{_qualified_name(func)}")
+    for hook_obj in hooks or []:
+        parts.append(f"instance:{_qualified_name(type(hook_obj))}")
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def opaque_cache_key(
+    agent: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    *,
+    hooks: Sequence[Any] | None = None,
+    policy_fingerprint: str | None = None,
+) -> str:
+    """Compute the cache key :func:`run_opaque` uses for a completed run.
+
+    The key covers the agent, its arguments (by ``repr``), the registered
+    hooks (see :func:`hooks_fingerprint`) and the optional caller-supplied
+    policy or config fingerprint.
+    """
+    material = "\n".join(
+        [
+            _qualified_name(agent),
+            repr(args),
+            repr(sorted(kwargs.items())),
+            hooks_fingerprint(hooks),
+            policy_fingerprint or "",
+        ]
+    )
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
 async def run_opaque(
     agent: Callable[..., Any],
     *args: Any,
@@ -454,14 +507,31 @@ async def run_opaque(
     store: CheckpointStore | None = None,
     store_path: str = ".checkpoints",
     on_progress: Callable[[str], None] | None = None,
+    use_cache: bool = True,
+    hooks: Sequence[Any] | None = None,
+    policy_fingerprint: str | None = None,
     **kwargs: Any,
 ) -> Any:
     """Run any agent with automatic checkpointing - zero code changes required.
 
     This wraps an existing agent function without requiring any modifications.
-    The entire agent execution is treated as a single unit:
-    - If already completed, returns cached result (skips execution)
-    - If not completed, runs agent and caches result
+    The entire agent execution is treated as a single unit, and its result
+    is cached under ``run_id``.
+
+    Caching:
+        When a run with the same ``run_id`` has already completed, the
+        stored result is returned and the agent does not run again, but
+        only if the cache key still matches. The key covers:
+
+        - the agent (module and qualified name),
+        - its positional and keyword arguments (by ``repr``),
+        - the registered hooks (``@hook`` functions and any ``hooks``
+          passed here, see :func:`hooks_fingerprint`),
+        - ``policy_fingerprint``, if given.
+
+        If any of these changed, the agent runs again and the new result
+        replaces the old one. Pass ``use_cache=False`` to always run the
+        agent. Results stored before cache keys existed are never reused.
 
     Args:
         agent: Any callable (sync or async function)
@@ -470,10 +540,17 @@ async def run_opaque(
         store: Checkpoint store (FileCheckpointStore used if not provided)
         store_path: Path for FileCheckpointStore if store not provided
         on_progress: Optional callback for progress updates
+        use_cache: Return a cached result when the cache key matches.
+            ``False`` always runs the agent.
+        hooks: Hook instances that guard this run, included in the cache
+            key so adding or replacing one invalidates cached results.
+        policy_fingerprint: Any string that identifies the policy or config
+            in force (for example a hash of your guardrail settings or a
+            policy version). Changing it invalidates cached results.
         **kwargs: Keyword arguments to pass to the agent
 
     Returns:
-        Agent result (cached if already completed)
+        Agent result (cached if a matching completed run exists)
 
     Example:
         from local_deep_research import quick_summary
@@ -486,11 +563,19 @@ async def run_opaque(
             run_id="research-001",
         )
 
-        # Resume - returns cached result if complete
+        # Same run_id and arguments - returns the cached result
         result = await run_opaque(
             quick_summary,
             query="quantum computing applications",
-            run_id="research-001",  # Same run_id
+            run_id="research-001",
+        )
+
+        # Force a fresh run
+        result = await run_opaque(
+            quick_summary,
+            query="quantum computing applications",
+            run_id="research-001",
+            use_cache=False,
         )
     """
     # Generate run_id if not provided
@@ -504,13 +589,23 @@ async def run_opaque(
     # Create manager
     manager = CheckpointManager(store)
 
-    # Check for existing completed checkpoint
-    checkpoint = await manager.restore(run_id)
-    if checkpoint and checkpoint.state.get("completed"):
-        # Return cached result
-        if on_progress:
-            on_progress(f"Found cached result for {run_id} - skipping execution")
-        return checkpoint.state.get("result")
+    cache_key = opaque_cache_key(
+        agent, args, kwargs, hooks=hooks, policy_fingerprint=policy_fingerprint
+    )
+
+    # Check for an existing completed checkpoint with a matching cache key
+    if use_cache:
+        checkpoint = await manager.restore(run_id)
+        if checkpoint and checkpoint.state.get("completed"):
+            if checkpoint.state.get("cache_key") == cache_key:
+                if on_progress:
+                    on_progress(f"Found cached result for {run_id} - skipping execution")
+                return checkpoint.state.get("result")
+            if on_progress:
+                on_progress(
+                    f"Cached result for {run_id} does not match the current agent, "
+                    "arguments, hooks or policy - running again"
+                )
 
     # Notify progress
     if on_progress:
@@ -541,6 +636,7 @@ async def run_opaque(
                 "agent": getattr(agent, "__name__", str(agent)),
                 "args": str(args)[:500],  # Truncate for storage
                 "kwargs_keys": list(kwargs.keys()),
+                "cache_key": cache_key,
             },
             step_name="complete",
             force=True,
