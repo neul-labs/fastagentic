@@ -242,6 +242,10 @@ def hook(
             return HookResult.proceed()
     """
 
+    from fastagentic.hooks.dispatch import warn_undispatched
+
+    warn_undispatched([event], source=f"@hook({event!r})")
+
     def decorator(func: Callable[..., T]) -> Callable[..., T]:
         if event not in _hook_registry:
             _hook_registry[event] = []

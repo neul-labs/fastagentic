@@ -89,6 +89,8 @@ dev = [
     "mypy>=1.13.0",
     "pre-commit>=4.0.0",
     "httpx>=0.28.0",
+    # Lets the hook dispatch tests run a real LangChain chat model.
+    "langchain-core>=0.3.0",
 ]
 
 # Fuzzy and mutation testing
