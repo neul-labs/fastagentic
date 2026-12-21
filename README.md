@@ -62,7 +62,7 @@ result = await run_opaque(
 )
 ```
 
-Re-run with the same `run_id`? **Instant cached result.** No re-execution.
+Re-run with the same `run_id` and the same arguments, and you get the cached result without re-execution. The cache key covers the agent, its arguments, the registered hooks and an optional `policy_fingerprint=`, so changing any of them runs the agent again. Pass `use_cache=False` to always run it.
 
 ## Full Application
 

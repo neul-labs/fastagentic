@@ -130,7 +130,9 @@ class TestExecutionGraph:
         graph = ExecutionGraph(
             run_id="run-123",
             steps=[
-                StepResult(name="search", status=StepStatus.COMPLETED, tokens=1500, duration_ms=3200),
+                StepResult(
+                    name="search", status=StepStatus.COMPLETED, tokens=1500, duration_ms=3200
+                ),
                 StepResult(name="analyze", status=StepStatus.IN_PROGRESS, tokens=500),
             ],
         )
@@ -643,3 +645,106 @@ class TestRunOpaque:
         )
 
         assert result == {"query": "test query", "depth": 5, "verbose": True}
+
+
+class TestRunOpaqueCacheKey:
+    """The run_opaque cache is explicit, bypassable and policy-aware."""
+
+    @staticmethod
+    def _counting_agent():
+        calls: list[str] = []
+
+        async def agent(query: str) -> dict:
+            calls.append(query)
+            return {"result": f"call {len(calls)}"}
+
+        return agent, calls
+
+    @pytest.mark.asyncio
+    async def test_use_cache_false_forces_fresh_run(self):
+        agent, calls = self._counting_agent()
+        store = InMemoryCheckpointStore()
+
+        await run_opaque(agent, query="q", run_id="k-1", store=store)
+        result = await run_opaque(agent, query="q", run_id="k-1", store=store, use_cache=False)
+
+        assert len(calls) == 2
+        assert result == {"result": "call 2"}
+
+    @pytest.mark.asyncio
+    async def test_different_arguments_do_not_return_stale_result(self):
+        agent, calls = self._counting_agent()
+        store = InMemoryCheckpointStore()
+
+        await run_opaque(agent, query="first", run_id="k-2", store=store)
+        result = await run_opaque(agent, query="second", run_id="k-2", store=store)
+
+        assert calls == ["first", "second"]
+        assert result == {"result": "call 2"}
+
+    @pytest.mark.asyncio
+    async def test_policy_fingerprint_change_invalidates_cache(self):
+        agent, calls = self._counting_agent()
+        store = InMemoryCheckpointStore()
+
+        await run_opaque(agent, query="q", run_id="k-3", store=store, policy_fingerprint="v1")
+        await run_opaque(agent, query="q", run_id="k-3", store=store, policy_fingerprint="v1")
+        assert len(calls) == 1
+
+        await run_opaque(agent, query="q", run_id="k-3", store=store, policy_fingerprint="v2")
+        assert len(calls) == 2
+
+    @pytest.mark.asyncio
+    async def test_registering_a_hook_invalidates_cache(self):
+        from fastagentic.hooks.base import HookContext, HookResult, hook, reset_hooks
+
+        reset_hooks()
+        try:
+            agent, calls = self._counting_agent()
+            store = InMemoryCheckpointStore()
+
+            await run_opaque(agent, query="q", run_id="k-4", store=store)
+
+            @hook("on_request")
+            async def guard(ctx: HookContext) -> HookResult:
+                return HookResult.proceed()
+
+            await run_opaque(agent, query="q", run_id="k-4", store=store)
+            assert len(calls) == 2
+
+            # Same hooks again: the cache applies.
+            await run_opaque(agent, query="q", run_id="k-4", store=store)
+            assert len(calls) == 2
+        finally:
+            reset_hooks()
+
+    @pytest.mark.asyncio
+    async def test_hook_instances_are_part_of_the_key(self):
+        from fastagentic.hooks.base import Hook
+
+        class Guard(Hook):
+            pass
+
+        agent, calls = self._counting_agent()
+        store = InMemoryCheckpointStore()
+
+        await run_opaque(agent, query="q", run_id="k-5", store=store)
+        await run_opaque(agent, query="q", run_id="k-5", store=store, hooks=[Guard()])
+        assert len(calls) == 2
+
+    @pytest.mark.asyncio
+    async def test_result_without_cache_key_is_not_reused(self):
+        agent, calls = self._counting_agent()
+        store = InMemoryCheckpointStore()
+        manager = CheckpointManager(store)
+        await manager.create(
+            run_id="k-6",
+            state={"completed": True, "result": {"result": "stale"}},
+            step_name="complete",
+            force=True,
+        )
+
+        result = await run_opaque(agent, query="q", run_id="k-6", store=store)
+
+        assert calls == ["q"]
+        assert result == {"result": "call 1"}

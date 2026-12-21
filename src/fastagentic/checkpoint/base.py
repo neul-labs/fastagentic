@@ -294,8 +294,15 @@ class CheckpointManager:
             if time.time() - last_time < self.config.checkpoint_interval:
                 return None
 
-        # Get next sequence number
-        sequence = self._sequence_counters.get(run_id, 0)
+        # Get next sequence number. A new manager continues after the
+        # checkpoints already stored for this run, so the newest checkpoint
+        # is always the one load_latest returns.
+        if run_id not in self._sequence_counters:
+            existing = await self._store.load_latest(run_id)
+            self._sequence_counters[run_id] = (
+                existing.metadata.sequence + 1 if existing is not None else 0
+            )
+        sequence = self._sequence_counters[run_id]
         self._sequence_counters[run_id] = sequence + 1
 
         # Create checkpoint
