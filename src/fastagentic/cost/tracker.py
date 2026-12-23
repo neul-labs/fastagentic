@@ -288,10 +288,11 @@ class CostTracker:
         if model in self._pricing:
             return self._pricing[model]
 
-        # Try prefix match for versioned models
-        for name, pricing in self._pricing.items():
-            if model.startswith(name) or name.startswith(model):
-                return pricing
+        # Versioned ids such as "gpt-4o-mini-2024-07-18": use the longest known
+        # name the model starts with, so "gpt-4o-mini" wins over "gpt-4o".
+        matches = [name for name in self._pricing if model.startswith(name)]
+        if matches:
+            return self._pricing[max(matches, key=len)]
 
         return None
 
