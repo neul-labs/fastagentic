@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in FastAgentic does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please remove API keys and private data from logs.
+        Security issues go through private vulnerability reporting, not here (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: A short script or command. Use a fake or stub LLM if you can, so it runs without an API key.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Error output or traceback
+      render: text
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Adapter (LangGraph / LangChain / PydanticAI / CrewAI / other)
+        - REST endpoints / streaming
+        - MCP
+        - A2A
+        - Hooks / policy / compliance
+        - Reliability (retry, timeout, rate limit, circuit breaker)
+        - Checkpointing / durability / runner
+        - CLI
+        - Integrations (Langfuse, Lakera, Mem0, Portkey)
+        - Helm / Docker
+        - Docs / examples
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: FastAgentic version, Python version and framework versions
+      placeholder: "fastagentic 1.2.2, Python 3.12, langgraph 1.0.3"
+    validations:
+      required: true

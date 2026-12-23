@@ -203,7 +203,19 @@ Open work for this project is on the Neul Labs public roadmap board: https://git
 - `help wanted`: the maintainers would welcome a contribution
 - `agent-ready`: names the files involved and has "Done when" criteria, so it suits a coding agent
 
-Comment on an issue to claim it before you start, so nobody duplicates the work. Ask questions in this repository's [Q&A discussions](https://github.com/neul-labs/fastagentic/discussions/categories/q-a).
+**Browse open starter issues:** [good first issues](https://github.com/neul-labs/fastagentic/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [help wanted](https://github.com/neul-labs/fastagentic/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) · [agent-ready](https://github.com/neul-labs/fastagentic/issues?q=is%3Aissue+is%3Aopen+label%3Aagent-ready). Issues also carry a track label (`track: agent-frameworks`, `track: docs-and-content`) if you want to stay in one area.
+
+### Claiming an issue
+
+1. Comment **"I'd like to take this"** on the issue. If nobody else has claimed it, it is yours.
+2. If there is no PR or update from you within **7 days**, the issue is released and someone else may take it. Comment again if you need more time.
+3. One issue per pull request. Link it with `Fixes #N`.
+
+### What to expect on a pull request
+
+- A maintainer review, usually within a few days. Small PRs that follow the issue's **Done when** list are merged fastest.
+- CI must pass (ruff, ruff format, pytest on Python 3.10 to 3.12).
+- Merged contributors are credited in the release notes, and merged PRs count towards your profile on [neul-labs/talent](https://github.com/neul-labs/talent). Ask questions in this repository's [Q&A discussions](https://github.com/neul-labs/fastagentic/discussions/categories/q-a).
 
 If you'd like ongoing guidance while you contribute, see the [Open Source Mentorship Programme](https://github.com/orgs/neul-labs/discussions/1). The organization-wide [contributing guide](https://github.com/neul-labs/.github/blob/main/CONTRIBUTING.md) and [code of conduct](https://github.com/neul-labs/.github/blob/main/CODE_OF_CONDUCT.md) also apply.
 
