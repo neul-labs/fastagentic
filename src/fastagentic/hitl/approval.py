@@ -538,7 +538,7 @@ class ApprovalManager:
 
         # Create future for waiting
         if request_id not in self._pending_futures:
-            self._pending_futures[request_id] = asyncio.get_event_loop().create_future()
+            self._pending_futures[request_id] = asyncio.get_running_loop().create_future()
 
         future = self._pending_futures[request_id]
 

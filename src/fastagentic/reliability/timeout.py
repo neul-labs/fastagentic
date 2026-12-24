@@ -104,7 +104,7 @@ class Timeout:
                 )
             else:
                 # For sync functions, run in executor with timeout
-                loop = asyncio.get_event_loop()
+                loop = asyncio.get_running_loop()
                 return await asyncio.wait_for(
                     loop.run_in_executor(None, lambda: func(*args, **kwargs)),
                     timeout=timeout_seconds,
