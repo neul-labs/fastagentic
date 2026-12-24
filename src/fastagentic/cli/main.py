@@ -16,7 +16,7 @@ from fastagentic import App, __version__
 from fastagentic.cli.config_cli import config_app
 
 # Import command subgroups at module level to avoid circular imports
-from fastagentic.cli.templates import templates_app
+from fastagentic.cli.templates import BUILTIN_TEMPLATES, templates_app
 
 app = typer.Typer(
     name="fastagentic",
@@ -209,6 +209,11 @@ def new(
     ] = None,
 ) -> None:
     """Create a new FastAgentic project from a template."""
+    if template not in BUILTIN_TEMPLATES:
+        console.print(f"[red]Error: Unknown template '{template}'[/red]")
+        console.print(f"Valid templates: {', '.join(BUILTIN_TEMPLATES)}")
+        raise typer.Exit(1)
+
     project_dir = Path(directory or ".") / name
 
     if project_dir.exists():
@@ -309,7 +314,9 @@ FASTAGENTIC_LOG_LEVEL=INFO
     elif template == "langchain":
         return _get_langchain_template(name, pyproject, env_example)
     else:
-        return _get_pydanticai_template(name, pyproject, env_example)
+        raise ValueError(
+            f"Unknown template '{template}'. Valid templates: {', '.join(BUILTIN_TEMPLATES)}"
+        )
 
 
 def _get_pydanticai_template(name: str, pyproject: str, env_example: str) -> dict[str, str]:
