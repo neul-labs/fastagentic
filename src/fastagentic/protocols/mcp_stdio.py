@@ -12,6 +12,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from fastagentic.protocols.mcp_result import format_tool_result
+
 if TYPE_CHECKING:
     from fastagentic.app import App
 
@@ -195,9 +197,7 @@ class MCPStdioTransport:
             # Call the tool between the on_tool_call / on_tool_result hooks.
             result = await self.app.call_tool(tool_name, arguments)
 
-            # Format as MCP tool result
-            content = [{"type": "text", "text": str(result)}]
-            await self._send_result(id, {"content": content})
+            await self._send_result(id, format_tool_result(result))
 
         except HookRejectedError as e:
             await self._send_result(
