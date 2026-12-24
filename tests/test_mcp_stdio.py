@@ -273,3 +273,43 @@ class TestMCPStdioTransport:
         transport._running = True
         transport.stop()
         assert transport._running is False
+
+
+class TestMCPStdioDictResult:
+    """Stdio transport must return the same shape as HTTP for dict results."""
+
+    @pytest.mark.asyncio
+    async def test_dict_result_is_json_not_python_repr(self):
+        import json
+
+        from fastagentic.decorators import _tools
+        from fastagentic.types import ToolDefinition
+
+        async def probe():
+            return {"total": 3}
+
+        _tools["dict_probe"] = (
+            ToolDefinition(
+                name="dict_probe",
+                description="probe",
+                parameters={"type": "object", "properties": {}},
+            ),
+            probe,
+        )
+        transport = MCPStdioTransport(App(title="test-app", version="1.0.0"))
+        responses = []
+
+        async def mock_send(msg):
+            responses.append(msg)
+
+        transport._send_message = mock_send
+        try:
+            await transport._handle_tools_call(
+                1, {"name": "dict_probe", "arguments": {}}
+            )
+        finally:
+            del _tools["dict_probe"]
+
+        result = responses[0].result
+        assert json.loads(result["content"][0]["text"]) == {"total": 3}
+        assert result["structuredContent"] == {"total": 3}

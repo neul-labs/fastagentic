@@ -204,3 +204,68 @@ class TestMCPEndpointIntegration:
         assert len(parts[0]) == 4  # Year
         assert len(parts[1]) == 2  # Month
         assert len(parts[2]) == 2  # Day
+
+
+class TestMCPToolResultFormatting:
+    """Dict/list/model tool results must produce valid MCP text content."""
+
+    def _client_with_tool(self, name, func):
+        from fastagentic.decorators import _tools
+        from fastagentic.types import ToolDefinition
+
+        _tools[name] = (
+            ToolDefinition(
+                name=name,
+                description="result formatting probe",
+                parameters={"type": "object", "properties": {}},
+            ),
+            func,
+        )
+        app = App(title="Test App")
+        configure_mcp(app, path_prefix="/mcp")
+        return TestClient(app.fastapi), _tools
+
+    def test_dict_result_has_json_text_and_structured_content(self):
+        import json
+
+        async def probe():
+            return {"total": 3, "items": ["a"]}
+
+        client, tools = self._client_with_tool("dict_probe", probe)
+        try:
+            data = client.post("/mcp/tools/dict_probe", json={"arguments": {}}).json()
+        finally:
+            del tools["dict_probe"]
+        assert json.loads(data["content"][0]["text"]) == {"total": 3, "items": ["a"]}
+        assert data["structuredContent"] == {"total": 3, "items": ["a"]}
+
+    def test_string_result_stays_plain_text(self):
+        async def probe():
+            return "hello"
+
+        client, tools = self._client_with_tool("str_probe", probe)
+        try:
+            data = client.post("/mcp/tools/str_probe", json={"arguments": {}}).json()
+        finally:
+            del tools["str_probe"]
+        assert data["content"] == [{"type": "text", "text": "hello"}]
+        assert "structuredContent" not in data
+
+    def test_model_result_has_json_text_and_structured_content(self):
+        import json
+
+        from pydantic import BaseModel
+
+        class Payload(BaseModel):
+            total: int
+
+        async def probe():
+            return Payload(total=3)
+
+        client, tools = self._client_with_tool("model_probe", probe)
+        try:
+            data = client.post("/mcp/tools/model_probe", json={"arguments": {}}).json()
+        finally:
+            del tools["model_probe"]
+        assert json.loads(data["content"][0]["text"]) == {"total": 3}
+        assert data["structuredContent"] == {"total": 3}

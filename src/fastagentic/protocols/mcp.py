@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from fastagentic.decorators import get_prompts, get_resources, get_tools
 from fastagentic.hooks.dispatch import HookRejectedError
+from fastagentic.protocols.mcp_result import format_tool_result
 
 if TYPE_CHECKING:
     from fastagentic.app import App
@@ -145,16 +146,7 @@ def configure_mcp(
             # A rejecting hook stops the call (HookRejectedError below).
             result = await app.call_tool(tool_name, arguments)
 
-            # Format result as MCP content
-            if isinstance(result, dict):
-                # Merge dict into content, but guard against overriding type
-                content_entry = {"type": "text"}
-                content_entry.update(result)
-                content_entry["type"] = "text"
-            else:
-                content_entry = {"type": "text", "text": str(result)}
-
-            return JSONResponse(content={"content": [content_entry]})
+            return JSONResponse(content=format_tool_result(result))
         except HookRejectedError as e:
             return JSONResponse(
                 status_code=403,
