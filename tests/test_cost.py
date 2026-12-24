@@ -310,6 +310,25 @@ class TestCostTracker:
         assert len(aggregation.by_endpoint) == 2
 
 
+class TestGetPricing:
+    """get_pricing picks the most specific known model for versioned ids (#55)."""
+
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("gpt-4o-mini-2024-07-18", "gpt-4o-mini"),
+            ("gpt-4o-2024-08-06", "gpt-4o"),
+            ("gpt-4-0613", "gpt-4"),
+        ],
+    )
+    def test_versioned_id_uses_longest_matching_name(self, model, expected):
+        assert CostTracker().get_pricing(model) == DEFAULT_PRICING[expected]
+
+    @pytest.mark.parametrize("model", ["gpt", "claude-3", "unknown-model"])
+    def test_partial_or_unknown_name_has_no_pricing(self, model):
+        assert CostTracker().get_pricing(model) is None
+
+
 class TestCostAggregation:
     """Tests for CostAggregation class."""
 
