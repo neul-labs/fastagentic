@@ -18,6 +18,15 @@ from fastagentic.prompts.testing import (
 )
 
 
+def test_variable_type_public_export() -> None:
+    """The documented import exposes the existing enum."""
+    from fastagentic import prompts
+    from fastagentic.prompts import VariableType as PublicVariableType
+
+    assert PublicVariableType is VariableType
+    assert "VariableType" in prompts.__all__
+
+
 class TestPromptVariable:
     """Tests for PromptVariable class."""
 
