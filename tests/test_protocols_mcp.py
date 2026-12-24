@@ -1,8 +1,9 @@
 """Tests for MCP protocol endpoints."""
 
+import pytest
 from fastapi.testclient import TestClient
 
-from fastagentic import App
+from fastagentic import App, resource
 from fastagentic.protocols.mcp import MCP_VERSION, configure_mcp
 
 
@@ -127,6 +128,29 @@ class TestMCPResourcesEndpoint:
         data = response.json()
         assert "resources" in data
         assert isinstance(data["resources"], list)
+
+    @pytest.mark.parametrize("name", ["sync", "async"])
+    def test_read_resource(self, name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Both sync and async resources receive query parameters and return MCP content."""
+        monkeypatch.setattr("fastagentic.decorators._resources", {})
+
+        @resource(name="sync", uri="test://sync", mime_type="text/plain")
+        def sync_resource(message: str) -> dict[str, str]:
+            return {"text": message}
+
+        @resource(name="async", uri="test://async", mime_type="text/plain")
+        async def async_resource(message: str) -> str:
+            return message
+
+        app = App(title="Test App")
+        configure_mcp(app, path_prefix="/mcp")
+        client = TestClient(app.fastapi)
+        response = client.get(f"/mcp/resources/{name}", params={"message": "hello"})
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "contents": [{"uri": f"test://{name}", "mimeType": "text/plain", "text": "hello"}]
+        }
 
     def test_read_resource_not_found(self):
         """Test reading non-existent resource returns 404."""

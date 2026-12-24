@@ -6,6 +6,7 @@ resources, and prompts to LLM hosts.
 
 from __future__ import annotations
 
+import inspect
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Path, Request
@@ -209,10 +210,10 @@ def configure_mcp(
             # Extract path parameters from query
             params = dict(request.query_params)
 
-            if hasattr(func, "__wrapped__"):
-                result = await func.__wrapped__(**params)
-            else:
-                result = await func(**params)
+            handler = getattr(func, "__wrapped__", func)
+            result = handler(**params)
+            if inspect.isawaitable(result):
+                result = await result
 
             if isinstance(result, dict):
                 content = {"uri": defn.uri, "mimeType": defn.mime_type}

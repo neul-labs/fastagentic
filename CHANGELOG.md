@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MCP HTTP resource reads now support synchronous handlers without returning HTTP 500 (#51).
 - Token and tool streaming on the CrewAI events bus.
 - S3 checkpoint deletion now removes only the targeted checkpoint.
 - MCP setup commands and docs.
