@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - S3 checkpoint deletion now removes only the targeted checkpoint.
 - MCP setup commands and docs.
 - Helm runtime chart rendering and health probes.
+- Export `VariableType` from `fastagentic.prompts` and `InMemoryWorkerRegistry` from `fastagentic.cluster`, and correct related documentation imports.
 
 ## [1.2.2] - 2026-05-06
 

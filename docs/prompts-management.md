@@ -11,12 +11,13 @@ FastAgentic provides built-in prompt management with templates, versioning, and 
 ## Quick Start
 
 ```python
-from fastagentic import (
+from fastagentic.prompts import (
     PromptTemplate,
     PromptVariable,
     PromptRegistry,
     ABTest,
     PromptVariant,
+    VariableType,
 )
 
 # Create a template
@@ -58,11 +59,11 @@ from fastagentic.prompts import VariableType
 
 class VariableType(str, Enum):
     STRING = "string"
-    INTEGER = "integer"
-    FLOAT = "float"
+    NUMBER = "number"
     BOOLEAN = "boolean"
     LIST = "list"
     OBJECT = "object"
+    ANY = "any"
 ```
 
 ### Template Syntax
@@ -99,7 +100,7 @@ Available tools:
 ### Variable Validation
 
 ```python
-from fastagentic import PromptVariable, VariableType
+from fastagentic.prompts import PromptVariable, VariableType
 
 # Required variable
 PromptVariable(name="user_name", required=True)
@@ -108,7 +109,7 @@ PromptVariable(name="user_name", required=True)
 PromptVariable(name="tone", default="friendly")
 
 # With type validation
-PromptVariable(name="max_tokens", type=VariableType.INTEGER)
+PromptVariable(name="max_tokens", type=VariableType.NUMBER)
 
 # With custom validator
 PromptVariable(
