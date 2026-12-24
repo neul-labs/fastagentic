@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -146,11 +147,11 @@ class RetryPolicy:
             except Exception as e:
                 last_error = e
 
-                if attempt >= self.max_attempts:
-                    break
-
                 if not self.should_retry(e):
                     raise
+
+                if attempt >= self.max_attempts:
+                    break
 
                 delay = self.get_delay(attempt)
                 await asyncio.sleep(delay)
@@ -183,6 +184,7 @@ def with_retry(
     )
 
     def decorator(func: Callable[..., T]) -> Callable[..., T]:
+        @functools.wraps(func)
         async def wrapper(*args: Any, **kwargs: Any) -> T:
             return await policy.execute(func, *args, **kwargs)
 
