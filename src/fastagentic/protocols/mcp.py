@@ -263,7 +263,28 @@ def configure_mcp(
 
         try:
             body = await request.json()
-            arguments = body.get("arguments", {})
+            arguments = body.get("arguments", {}) if isinstance(body, dict) else None
+            if not isinstance(arguments, dict):
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": "Invalid arguments: must be a JSON object"},
+                )
+
+            allowed = {arg["name"] for arg in defn.arguments}
+            required = {arg["name"] for arg in defn.arguments if arg.get("required")}
+            missing = required - arguments.keys()
+            if missing:
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": f"Missing required arguments: {', '.join(sorted(missing))}"},
+                )
+
+            unexpected = arguments.keys() - allowed
+            if unexpected:
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": f"Unexpected arguments: {', '.join(sorted(unexpected))}"},
+                )
 
             if hasattr(func, "__wrapped__"):
                 result = func.__wrapped__(**arguments)
