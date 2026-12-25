@@ -406,7 +406,10 @@ class App:
         if not self.config.a2a_enabled:
             return
 
+        # agent-card.json is the A2A v0.3 location; agent.json is kept for
+        # clients that still use the pre-0.3 path.
         @self._fastapi.get("/.well-known/agent.json")
+        @self._fastapi.get("/.well-known/agent-card.json")
         async def agent_card() -> dict[str, Any]:
             """Return the A2A Agent Card."""
             endpoints = get_endpoints()

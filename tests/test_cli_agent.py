@@ -462,3 +462,43 @@ class TestCLIIntegration:
 
         commands = {cmd.name: cmd for cmd in agent_app.registered_commands}
         assert "history" in commands
+
+
+class TestA2APing:
+    """Tests for `a2a ping` agent card URL selection."""
+
+    @staticmethod
+    def _run(responses: dict[str, int]) -> tuple[int, list[str]]:
+        from typer.testing import CliRunner
+
+        from fastagentic.cli.main import app as cli_app
+
+        requested: list[str] = []
+
+        def fake_get(self, url, *args, **kwargs):  # noqa: ANN001
+            import httpx
+
+            requested.append(url)
+            status = responses.get(url, 404)
+            return httpx.Response(
+                status,
+                json={"name": "Remote", "version": "1", "skills": []},
+                request=httpx.Request("GET", url),
+            )
+
+        with patch("httpx.Client.get", fake_get):
+            result = CliRunner().invoke(cli_app, ["a2a", "ping", "http://agent.test/"])
+        return result.exit_code, requested
+
+    def test_prefers_agent_card_json(self) -> None:
+        code, requested = self._run({"http://agent.test/.well-known/agent-card.json": 200})
+        assert code == 0
+        assert requested == ["http://agent.test/.well-known/agent-card.json"]
+
+    def test_falls_back_to_legacy_agent_json_on_404(self) -> None:
+        code, requested = self._run({"http://agent.test/.well-known/agent.json": 200})
+        assert code == 0
+        assert requested == [
+            "http://agent.test/.well-known/agent-card.json",
+            "http://agent.test/.well-known/agent.json",
+        ]
