@@ -76,7 +76,7 @@ async def chat(message: str) -> str:
 - `POST /chat` - REST endpoint with OpenAPI docs
 - `POST /chat/stream` - SSE streaming endpoint
 - MCP tool registration at `/mcp/schema`
-- A2A skill registration at `/.well-known/agent.json`
+- A2A skill registration at `/.well-known/agent-card.json` (legacy `/.well-known/agent.json` still served)
 - OAuth2 authentication with scope enforcement
 - Rate limiting and quota enforcement
 - OpenTelemetry traces and metrics

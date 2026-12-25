@@ -353,7 +353,7 @@ fastagentic run --reload
 
 # 4. Test protocols
 curl http://localhost:8000/mcp/schema
-curl http://localhost:8000/.well-known/agent.json
+curl http://localhost:8000/.well-known/agent-card.json
 ```
 
 ## Submission Checklist

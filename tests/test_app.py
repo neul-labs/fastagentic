@@ -133,6 +133,20 @@ class TestAppRoutes:
         routes = [r.path for r in app.fastapi.routes]
         # Should have agent card route
         assert any("agent.json" in r for r in routes)
+        assert any("agent-card.json" in r for r in routes)
+
+    def test_agent_card_served_on_both_well_known_paths(self):
+        """agent-card.json (v0.3) and legacy agent.json return the same card."""
+        from fastapi.testclient import TestClient
+
+        app = App(title="Test", a2a_enabled=True)
+        client = TestClient(app.fastapi)
+        card = client.get("/.well-known/agent-card.json")
+        legacy = client.get("/.well-known/agent.json")
+        assert card.status_code == 200
+        assert legacy.status_code == 200
+        assert card.json() == legacy.json()
+        assert card.json()["name"] == "Test"
 
     def test_a2a_routes_not_registered_when_disabled(self):
         """Test A2A routes are not registered when disabled."""

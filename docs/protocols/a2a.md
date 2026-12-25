@@ -97,7 +97,7 @@ registry.register_external(
     ExternalAgent(
         name="code-review",
         url="https://code-review.example.com",
-        agent_card_url="https://code-review.example.com/.well-known/agent.json",
+        agent_card_url="https://code-review.example.com/.well-known/agent-card.json",
         # Authentication for this agent
         auth_type="oauth2",
         client_id="...",
@@ -204,7 +204,8 @@ FastAgentic exposes these A2A endpoints:
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/.well-known/agent.json` | GET | Public Agent Card |
+| `/.well-known/agent-card.json` | GET | Public Agent Card (A2A v0.3) |
+| `/.well-known/agent.json` | GET | Legacy alias of the same card, for pre-0.3 clients |
 | `/a2a/agent-card` | GET | Extended Agent Card (authenticated) |
 | `/a2a/message/send` | POST | Send message to agent |
 | `/a2a/message/stream` | POST | Send message with streaming |

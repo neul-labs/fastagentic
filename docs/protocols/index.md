@@ -91,7 +91,7 @@ app = App(
 
 # Enable both protocols
 enable_mcp(app)      # /mcp/schema, /mcp/tools, stdio transport
-enable_a2a(app)      # /.well-known/agent.json, /a2a/tasks
+enable_a2a(app)      # /.well-known/agent-card.json (+ legacy agent.json), /a2a/tasks
 
 # Register an agent - automatically exposed via both protocols
 @app.agent_endpoint(

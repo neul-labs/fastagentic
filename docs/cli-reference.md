@@ -338,7 +338,7 @@ Check connectivity to an external A2A agent.
 fastagentic a2a ping https://agent.example.com
 ```
 
-Pings an external agent's `.well-known/agent.json` endpoint and displays agent information.
+Pings an external agent's `.well-known/agent-card.json` endpoint (falling back to the legacy `agent.json` on 404) and displays agent information.
 
 ### `a2a invoke`
 
