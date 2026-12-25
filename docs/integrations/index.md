@@ -49,7 +49,7 @@ Score agent outputs, track experiments, measure quality.
 
 | Integration | What It Does | Status |
 |-------------|--------------|--------|
-| **[Braintrust](braintrust.md)** | Experiment tracking, scoring, datasets | ✅ Stable |
+| **[Braintrust](braintrust.md)** | Experiment tracking, scoring, datasets | Planned |
 
 ---
 
@@ -81,15 +81,13 @@ Contributions are welcome! See [Building Custom Integrations](#building-custom-i
 ```bash
 # Observability
 pip install fastagentic[langfuse]
-pip install fastagentic[logfire]
 
 # Guardrails
 pip install fastagentic[lakera]
-pip install fastagentic[guardrails]
 
 # Memory
 pip install fastagentic[mem0]
-pip install fastagentic[zep]
+pip install fastagentic[redis]
 
 # All first-class integrations
 pip install fastagentic[integrations]
@@ -99,51 +97,25 @@ pip install fastagentic[integrations]
 
 ```python
 from fastagentic import App
-from fastagentic.integrations.langfuse import LangfuseHook
-from fastagentic.integrations.lakera import LakeraHook
-from fastagentic.integrations.mem0 import Mem0Provider
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
+from fastagentic.memory import RedisProvider
 
 app = App(
     title="My Agent",
     version="1.0.0",
-
-    # Global hooks (apply to all endpoints)
-    hooks=[
-        LangfuseHook(
-            public_key="pk-...",
-            secret_key="sk-...",
-        ),
-        LakeraHook(
-            api_key="...",
-            on_failure="warn",  # fail-open
-        ),
-    ],
-
-    # Memory provider
-    memory=Mem0Provider(api_key="..."),
+    hooks=[LakeraHook(LakeraConfig())],
+    memory=RedisProvider(url="redis://localhost:6379"),
 )
 ```
+
+Set `LAKERA_API_KEY` and install the Redis extra for the memory provider.
+The configured hooks apply to all endpoints.
 
 ### Per-Endpoint Hooks
 
-```python
-from fastagentic import agent_endpoint
-from fastagentic.integrations.guardrails import GuardrailsAIHook
-from fastagentic.integrations.braintrust import BraintrustHook
-
-@agent_endpoint(
-    path="/triage",
-    runnable=...,
-    post_hooks=[
-        GuardrailsAIHook(rail="triage_output.rail"),
-    ],
-    eval_hooks=[
-        BraintrustHook(project="support-triage"),
-    ],
-)
-async def triage(ticket: TicketIn) -> TicketOut:
-    ...
-```
+**Not yet supported.** Use `App(hooks=[...])` or `app.add_hook(...)`.
+Implement the desired lifecycle methods in a `Hook` subclass instead of
+passing `pre_hooks`, `post_hooks`, or `eval_hooks` to `agent_endpoint`.
 
 ---
 
@@ -151,78 +123,48 @@ async def triage(ticket: TicketIn) -> TicketOut:
 
 ### Environment Variables
 
-All integrations support environment variable configuration:
+Set credentials in the environment before initializing the relevant provider.
 
 ```bash
-# Langfuse
-export LANGFUSE_PUBLIC_KEY="pk-..."
-export LANGFUSE_SECRET_KEY="sk-..."
-
-# Lakera
 export LAKERA_API_KEY="..."
-
-# Mem0
-export MEM0_API_KEY="..."
-
-# Portkey
-export PORTKEY_API_KEY="..."
-```
-
-```python
-from fastagentic.integrations.langfuse import LangfuseHook
-
-# Automatically reads from environment
-app = App(hooks=[LangfuseHook()])
-```
-
-### Configuration File
-
-```yaml
-# config/settings.yaml
-integrations:
-  langfuse:
-    public_key: ${LANGFUSE_PUBLIC_KEY}
-    secret_key: ${LANGFUSE_SECRET_KEY}
-    host: https://cloud.langfuse.com  # or self-hosted
-
-  lakera:
-    api_key: ${LAKERA_API_KEY}
-    on_failure: warn  # warn | reject
-
-  mem0:
-    api_key: ${MEM0_API_KEY}
 ```
 
 ```python
 from fastagentic import App
-from fastagentic.config import load_config
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
 
-config = load_config("config/settings.yaml")
-app = App.from_config(config)
+app = App(hooks=[LakeraHook(LakeraConfig())])
 ```
+
+### Configuration File
+
+Read your own application's configuration and construct the integration
+configuration objects explicitly. There is no built-in `App.from_config`
+loader for this hook configuration.
 
 ---
 
 ## Hook Execution Model
 
-### Blocking vs Non-Blocking
+Hook instances are dispatched in app registration order; asynchronous
+methods are awaited. The `on_request` and `on_response` events support
+input and output checks. LLM events run where the adapter dispatches them
+or where an agent explicitly uses `dispatch_llm_call`.
 
-| Hook Type | Execution | Use Case |
-|-----------|-----------|----------|
-| `pre_hooks` | Blocking | Input validation, guardrails |
-| `post_hooks` | Blocking | Output filtering, transformation |
-| `eval_hooks` | Non-blocking | Async scoring, doesn't delay response |
+**Not yet supported:** separate fire-and-forget evaluation hooks.
+Run non-critical, expensive scoring outside the request path in your
+own background worker.
 
 ### Error Handling
 
-Configure fail-open or fail-closed per integration:
+The hook dispatcher fails closed on errors. Lakera has an integration-specific
+setting for API errors and detections:
 
 ```python
-# Fail-closed: Block if Lakera fails
-LakeraHook(api_key="...", on_failure="reject")
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
 
-# Fail-open: Log warning, continue if Lakera fails
-LakeraHook(api_key="...", on_failure="warn")
+strict = LakeraHook(LakeraConfig(block_on_detect=True))
+observe_only = LakeraHook(LakeraConfig(block_on_detect=False))
 ```
 
 ---
@@ -232,41 +174,30 @@ LakeraHook(api_key="...", on_failure="warn")
 ### Hook Interface
 
 ```python
-from fastagentic.hooks import BaseHook, HookContext
+from fastagentic import App
+from fastagentic.hooks import Hook, HookContext, HookResult
 
-class MyCustomHook(BaseHook):
-    hooks = ["on_llm_start", "on_llm_end"]
+class MyCustomHook(Hook):
+    async def on_llm_end(self, ctx: HookContext) -> HookResult:
+        if ctx.usage:
+            print(ctx.model, ctx.usage.total_tokens)
+        return HookResult.proceed()
 
-    def __init__(self, api_key: str):
-        self.api_key = api_key
-        self.client = MyClient(api_key)
-
-    async def on_llm_start(self, ctx: HookContext):
-        # Pre-LLM logic
-        pass
-
-    async def on_llm_end(self, ctx: HookContext):
-        # Post-LLM logic
-        await self.client.track(
-            model=ctx.model,
-            tokens=ctx.usage.total_tokens,
-        )
+app = App(hooks=[MyCustomHook()])
 ```
 
 ### Provider Interface
 
+For a custom memory provider, implement the `MemoryProvider` methods
+`add`, `search`, `get`, `get_all`, `update`, `delete` and `delete_all`.
+See the built-in Redis provider as a working implementation.
+
 ```python
-from fastagentic.memory import MemoryProvider
+from fastagentic import App
+from fastagentic.memory import MemoryProvider, RedisProvider
 
-class MyMemoryProvider(MemoryProvider):
-    async def get(self, user_id: str, key: str) -> Any:
-        ...
-
-    async def set(self, user_id: str, key: str, value: Any) -> None:
-        ...
-
-    async def search(self, user_id: str, query: str) -> list[dict]:
-        ...
+memory: MemoryProvider = RedisProvider(url="redis://localhost:6379")
+app = App(memory=memory)
 ```
 
 ### Publishing
@@ -299,7 +230,7 @@ myintegration = "fastagentic_myintegration:MyHook"
 | Lakera | | ✓ | | | | |
 | Mem0 | | | | | | ✓ |
 | Portkey | | ✓ | | | | |
-| Braintrust | | | | ✓ | | |
+| Braintrust (planned) | | | | | | |
 
 ---
 

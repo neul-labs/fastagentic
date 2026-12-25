@@ -12,7 +12,7 @@ FastAgentic provides built-in cluster orchestration for distributing agent workl
 ## Quick Start
 
 ```python
-from fastagentic import (
+from fastagentic.cluster import (
     Coordinator,
     CoordinatorConfig,
     TaskPriority,
@@ -161,7 +161,7 @@ await pool.stop(graceful=True)
 Priority-based task queue with retry support:
 
 ```python
-from fastagentic import TaskQueue, TaskPriority
+from fastagentic.cluster import TaskQueue, TaskPriority
 
 queue = TaskQueue(max_queue_size=10000)
 

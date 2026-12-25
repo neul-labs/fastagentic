@@ -20,56 +20,47 @@ FastAgentic provides hooks to integrate specialized tools. Here's what each cate
 
 ## Start Simple
 
-You don't need everything on day one. Here's a staged approach:
+Start with app-level hooks. Add integrations as the application's needs grow.
 
 ### Stage 1: MVP (Minimum Viable Production)
 
 ```python
 from fastagentic import App
-from fastagentic.integrations.langfuse import LangfuseHook
+from fastagentic.hooks import Hook, HookContext, HookResult
 
-app = App(
-    title="My Agent",
-    hooks=[LangfuseHook()],  # Just observability
-)
+class RequestLogHook(Hook):
+    async def on_request(self, ctx: HookContext) -> HookResult:
+        print(f"Request to {ctx.endpoint}")
+        return HookResult.proceed()
+
+app = App(title="My Agent", hooks=[RequestLogHook()])
 ```
-
-**Why Langfuse first?** You need to see what's happening before you can fix problems. Start here.
 
 ### Stage 2: Production
 
 ```python
-from fastagentic import App
-from fastagentic.integrations.langfuse import LangfuseHook
-from fastagentic.integrations.lakera import LakeraHook
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
 
-app = App(
-    hooks=[
-        LangfuseHook(),       # See what's happening
-        LakeraHook(),         # Block attacks
-    ],
-    retry=RetryPolicy(...),   # Handle failures
-)
+app.add_hook(LakeraHook(LakeraConfig()))
 ```
+
+Set `LAKERA_API_KEY` and test the guard in your adapter before deploying.
 
 ### Stage 3: Scale
 
 ```python
 from fastagentic import App
-from fastagentic.integrations.langfuse import LangfuseHook
-from fastagentic.integrations.lakera import LakeraHook
-from fastagentic.integrations.portkey import PortkeyGateway
-from fastagentic.integrations.mem0 import Mem0Provider
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
+from fastagentic.memory import RedisProvider
 
 app = App(
-    hooks=[
-        LangfuseHook(),
-        LakeraHook(),
-    ],
-    llm_gateway=PortkeyGateway(...),  # Fallbacks, caching
-    memory=Mem0Provider(...),          # User memory
+    hooks=[LakeraHook(LakeraConfig())],
+    memory=RedisProvider(url="redis://localhost:6379"),
 )
 ```
+
+Use the relevant integration guides for observability, memory and gateway
+setup. Per-endpoint hook lists are not supported.
 
 ---
 
@@ -118,21 +109,7 @@ What's your stack?
 | Enterprise with Datadog | **DatadogHook** — Unified observability |
 | Custom requirements | **Built-in OTEL** — Export to anything |
 
-```python
-# Langfuse (recommended for most)
-from fastagentic.integrations.langfuse import LangfuseHook
-
-LangfuseHook(
-    public_key="...",
-    secret_key="...",
-    # Track costs, see prompts, debug issues
-)
-
-# Logfire (for PydanticAI)
-from fastagentic.integrations.logfire import LogfireHook
-
-LogfireHook()  # Auto-configures with PydanticAI
-```
+Use the [Langfuse integration guide](../integrations/langfuse.md) for the installed SDK version. Logfire and Datadog hooks are not built into the current FastAgentic package.
 
 ---
 
@@ -184,23 +161,13 @@ What do you need to protect against?
 | Internal tools only | Optional — Lower risk |
 
 ```python
-# Lakera (recommended for user-facing)
-from fastagentic.integrations.lakera import LakeraHook
+from fastagentic import App
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
 
-LakeraHook(
-    categories=["prompt_injection", "jailbreak", "pii"],
-    on_detection="reject",  # Block attacks
-    on_failure="reject",    # Fail-closed in production
-)
-
-# Guardrails AI (for output validation)
-from fastagentic.integrations.guardrails import GuardrailsAIHook
-
-GuardrailsAIHook(
-    rail_spec="...",
-    on_failure="retry",  # Try again with valid output
-)
+app = App(hooks=[LakeraHook(LakeraConfig(block_on_detect=True))])
 ```
+
+Guardrails AI is not implemented as a built-in hook. Use your own output-validation hook if needed.
 
 ---
 
@@ -251,30 +218,12 @@ What type of memory do you need?
 | Enterprise compliance | **Postgres** — Self-hosted, full control |
 
 ```python
-# Mem0 (recommended for personalization)
-from fastagentic.integrations.mem0 import Mem0Provider
-
-Mem0Provider(
-    api_key="...",
-    # Automatically extracts and stores user context
-)
-
-# Zep (recommended for sessions)
-from fastagentic.integrations.zep import ZepProvider
-
-ZepProvider(
-    api_key="...",
-    auto_summarize=True,  # Handle long conversations
-)
-
-# Redis (simple option)
 from fastagentic.memory import RedisProvider
 
-RedisProvider(
-    url="redis://localhost:6379",
-    ttl_seconds=3600,  # Expire after 1 hour
-)
+RedisProvider(url="redis://localhost:6379", ttl_seconds=3600)
 ```
+
+See the [Mem0 integration guide](../integrations/mem0.md) for semantic memory. Zep is not built in.
 
 ---
 
@@ -326,34 +275,7 @@ What do you need?
 | Open source requirement | **LiteLLM** — Self-hosted |
 | Low traffic, simple needs | **Built-in** — RetryPolicy + Timeout |
 
-```python
-# Portkey (recommended for production)
-from fastagentic.integrations.portkey import PortkeyGateway
-
-PortkeyGateway(
-    config={
-        "strategy": {"mode": "fallback"},
-        "targets": [
-            {"virtual_key": "openai-key"},
-            {"virtual_key": "anthropic-key"},
-        ],
-    },
-    cache={"mode": "semantic", "max_age": 3600},
-)
-
-# LiteLLM (open source)
-from fastagentic.integrations.litellm import LiteLLMGateway
-
-LiteLLMGateway(
-    fallback_models=["gpt-4o", "claude-3-sonnet", "gemini-pro"],
-)
-
-# Built-in (simple cases)
-@agent_endpoint(
-    retry=RetryPolicy(max_attempts=3, backoff="exponential"),
-    timeout=Timeout(total_ms=60000),
-)
-```
+See the [Portkey integration guide](../integrations/portkey.md) for client configuration. A built-in LiteLLM gateway is not implemented. Apply retry or timeout policies to the actual calls rather than passing them to `agent_endpoint`.
 
 ---
 
@@ -402,32 +324,26 @@ What do you need to evaluate?
 | Real-time quality checks | **Custom LLMJudge** — Inline evaluation |
 | Budget conscious | Sample 10% with any tool |
 
+Braintrust and LangSmith are potential external evaluation tools; there is
+no `BraintrustHook` or `LangSmithHook` implementation in the current package.
+For a simple inline check, implement a hook and register it on the app.
+
 ```python
-# Braintrust (recommended for experiments)
-from fastagentic.integrations.braintrust import BraintrustHook, LLMJudge
+from fastagentic import App
+from fastagentic.hooks import Hook, HookContext, HookResult
 
-@agent_endpoint(
-    eval_hooks=[
-        BraintrustHook(
-            project="my-agent",
-            scores=[LLMJudge(criteria="Is the response helpful?")],
-            sample_rate=0.1,  # Evaluate 10% in production
-        ),
-    ],
-)
+class ResponseCheckHook(Hook):
+    async def on_response(self, ctx: HookContext) -> HookResult:
+        if ctx.response is None:
+            return HookResult.reject("Missing response")
+        return HookResult.proceed()
 
-# LangSmith (for LangChain users)
-from fastagentic.integrations.langsmith import LangSmithHook
-
-@agent_endpoint(
-    eval_hooks=[
-        LangSmithHook(
-            project="my-agent",
-            evaluators=["relevance", "coherence"],
-        ),
-    ],
-)
+app = App(hooks=[ResponseCheckHook()])
 ```
+
+**Not yet supported:** per-endpoint evaluation lists or a separate
+non-blocking hook mode. The example is an inline check, not asynchronous
+background scoring. Run costly evaluations outside the request path.
 
 ---
 

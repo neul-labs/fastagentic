@@ -58,7 +58,7 @@ FastAgentic exposes these MCP endpoints:
 | `/mcp/tools` | GET | List available tools |
 | `/mcp/tools/{name}` | POST | Execute a tool |
 | `/mcp/resources` | GET | List available resources |
-| `/mcp/resources/{uri}` | GET | Fetch a resource |
+| `/mcp/resources/{name}` | GET | Fetch a resource by its registered name |
 | `/mcp/prompts` | GET | List available prompts |
 | `/mcp/prompts/{name}` | GET | Get prompt template |
 | `/mcp/tasks` | GET | List active tasks (2025-11) |
@@ -110,7 +110,9 @@ Examples:
 
 ## Resources
 
-Resources provide data that LLMs can read:
+Resource handlers can use either `def` or `async def`. The HTTP endpoint passes query parameters
+to the handler as keyword arguments. For example, `GET /mcp/resources/user-profile?user_id=42`
+calls the following handler with `user_id="42"`.
 
 ```python
 from fastagentic import resource
