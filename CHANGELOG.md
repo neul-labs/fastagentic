@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LangGraphAdapter` now supports `stream_mode="messages"` (including content-block lists and `tool_call_chunks`) and multi-mode lists such as `["messages", "updates"]` (#68).
 - `run_opaque(..., use_cache=False)` always runs the agent, and `hooks=` / `policy_fingerprint=` feed the cache key.
 - `App.call_tool`, used by MCP HTTP and stdio tool calls, and `dispatch_llm_call` for custom LLM calls.
 
