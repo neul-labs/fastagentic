@@ -2,11 +2,13 @@
 
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from fastagentic import App
 from fastagentic.adapters.langgraph import LangGraphAdapter
+from fastagentic.context import AgentContext, RunContext
 from fastagentic.types import StreamEventType
 
 
@@ -15,6 +17,8 @@ from fastagentic.types import StreamEventType
     "chain",
     [
         {"name": "LangGraph"},
+        {"name": "__start__", "metadata": {"langgraph_node": "__start__"}},
+        {"name": "__end__", "metadata": {"langgraph_node": "__end__"}},
         {"name": "RunnableSequence", "metadata": {"langgraph_node": "research"}},
     ],
 )
@@ -77,3 +81,46 @@ def test_token_and_tool_events_include_source_node(
     assert result is not None and result.type == expected_type
     assert result.run_id == "run"
     assert result.data == {**payload, "node": node}
+
+
+@pytest.mark.parametrize(
+    ("parents", "namespace", "expected_outputs"),
+    [
+        (["graph", "outer", "sequence"], "research:1", ["outer"]),
+        (["graph", "outer", "subgraph"], "research:1|research:2", ["inner", "outer"]),
+        (["graph"], "research:2", ["inner", "outer"]),
+    ],
+    ids=["nested runnable", "subgraph", "parallel node"],
+)
+async def test_same_name_chains(
+    parents: list[str], namespace: str, expected_outputs: list[str]
+) -> None:
+    outer = {
+        "name": "research",
+        "run_id": "outer",
+        "parent_ids": ["graph"],
+        "metadata": {"langgraph_node": "research", "langgraph_checkpoint_ns": "research:1"},
+    }
+    inner = {
+        "name": "research",
+        "run_id": "inner",
+        "parent_ids": parents,
+        "metadata": {"langgraph_node": "research", "langgraph_checkpoint_ns": namespace},
+    }
+    graph = MagicMock()
+    graph.astream_events.return_value.__aiter__.return_value = [
+        {**outer, "event": "on_chain_start"},
+        {**inner, "event": "on_chain_start"},
+        {**inner, "event": "on_tool_start", "name": "search", "data": {"input": "query"}},
+        {**inner, "event": "on_chain_end", "data": {"output": "inner"}},
+        {**outer, "event": "on_chain_end", "data": {"output": "outer"}},
+    ]
+    ctx = AgentContext(run=RunContext(run_id="request", endpoint="/graph"), app=App())
+    events = [e async for e in LangGraphAdapter(graph).stream_events({}, ctx)]
+
+    assert all(e.run_id == "request" for e in events)
+    assert [e.type for e in events].count(StreamEventType.NODE_START) == len(expected_outputs)
+    outputs = [e.data["output"] for e in events if e.type == StreamEventType.NODE_END]
+    assert outputs == expected_outputs
+    assert [e.data["node"] for e in events if e.type == StreamEventType.TOOL_CALL] == ["research"]
+    assert events[-1].type == StreamEventType.DONE

@@ -253,11 +253,29 @@ class LangGraphAdapter(BaseAdapter):
             "callbacks": hook_callbacks(adapter_ctx.agent_ctx),
         }
 
+        # Keep v2 run IDs local to this stream. A nested RunnableLambda can
+        # inherit both the node name and the checkpoint namespace.
+        active_nodes: dict[str, tuple[str, str]] = {}
         try:
             async for event in self.graph.astream_events(input, config=config, version="v2"):
                 stream_event = self._convert_event(event, adapter_ctx.run_id)
-                if stream_event:
-                    yield stream_event
+                if stream_event is None:
+                    continue
+
+                if stream_event.type in (StreamEventType.NODE_START, StreamEventType.NODE_END):
+                    namespace = event["metadata"].get("langgraph_checkpoint_ns")
+                    chain_id = event.get("run_id")
+                    if namespace and chain_id:
+                        key = (namespace, event["name"])
+                        parents = event.get("parent_ids") or ()
+                        if any(active_nodes.get(parent) == key for parent in parents):
+                            continue
+                        if stream_event.type == StreamEventType.NODE_START:
+                            active_nodes[chain_id] = key
+                        else:
+                            active_nodes.pop(chain_id, None)
+
+                yield stream_event
 
             yield StreamEvent(
                 type=StreamEventType.DONE,
@@ -279,8 +297,10 @@ class LangGraphAdapter(BaseAdapter):
         name = event.get("name", "")
         node = (event.get("metadata") or {}).get("langgraph_node")
 
-        # Nested runnables inherit the node's metadata but have their own names.
-        if event_type in ("on_chain_start", "on_chain_end") and (node is None or name != node):
+        # Conditional entry points can emit chain events for the START sentinel.
+        if event_type in ("on_chain_start", "on_chain_end") and (
+            not node or node in ("__start__", "__end__") or name != node
+        ):
             return None
 
         if event_type == "on_chain_start":

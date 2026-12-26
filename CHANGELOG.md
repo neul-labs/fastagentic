@@ -20,11 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `LangGraphAdapter.stream_events()` filters out graph and nested chain events and includes the source node on token and tool events (#33).
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 
 - MCP HTTP resource reads now support synchronous handlers without returning HTTP 500 (#51).
 - `CostTracker.get_pricing` prices a versioned id by the longest known model name it starts with, so `gpt-4o-mini-2024-07-18` is no longer charged as `gpt-4o`, and a partial name such as `gpt` no longer matches any model (#55).
+- `LangGraphAdapter.stream_events()` filters out internal graph markers and nested chains, and includes the source node on token and tool events (#33).
 - Token and tool streaming on the CrewAI events bus.
 - S3 checkpoint deletion now removes only the targeted checkpoint.
 - MCP setup commands and docs.
