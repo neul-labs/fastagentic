@@ -56,9 +56,12 @@ class RateLimit:
     by: str = "global"  # "global", "user", "tenant", "ip"
     window_seconds: int = 60
 
+    _SWEEP_INTERVAL: int = 1000
+
     # Internal state
     _request_counts: dict[str, list[float]] = field(default_factory=dict, init=False)
     _token_counts: dict[str, list[tuple[float, int]]] = field(default_factory=dict, init=False)
+    _calls_since_sweep: int = field(default=0, init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     def _get_key(self, identifier: str | None = None) -> str:
@@ -71,10 +74,50 @@ class RateLimit:
         self,
         entries: list[Any],
         window_seconds: int,
+        now: float | None = None,
     ) -> list[Any]:
         """Remove entries outside the window."""
-        cutoff = time.time() - window_seconds
+        current = time.monotonic() if now is None else now
+        cutoff = current - window_seconds
         return [e for e in entries if (e[0] if isinstance(e, tuple) else e) > cutoff]
+
+    def _trim_request_key(self, key: str, now: float) -> list[float]:
+        """Trim expired request timestamps for a key and evict if empty."""
+        entries = self._request_counts.get(key)
+        if entries is None:
+            return []
+        trimmed = self._clean_old_entries(entries, self.window_seconds, now)
+        if trimmed:
+            self._request_counts[key] = trimmed
+        else:
+            self._request_counts.pop(key, None)
+        return trimmed
+
+    def _trim_token_key(self, key: str, now: float) -> list[tuple[float, int]]:
+        """Trim expired token entries for a key and evict if empty."""
+        entries = self._token_counts.get(key)
+        if entries is None:
+            return []
+        trimmed = self._clean_old_entries(entries, self.window_seconds, now)
+        if trimmed:
+            self._token_counts[key] = trimmed
+        else:
+            self._token_counts.pop(key, None)
+        return trimmed
+
+    def _sweep_expired(self, now: float) -> None:
+        """Trim and evict expired entries across all keys."""
+        for key in list(self._request_counts):
+            self._trim_request_key(key, now)
+        for key in list(self._token_counts):
+            self._trim_token_key(key, now)
+
+    def _maybe_sweep(self, now: float) -> None:
+        """Periodically sweep all keys so idle identifiers are evicted."""
+        if self._calls_since_sweep >= self._SWEEP_INTERVAL:
+            self._sweep_expired(now)
+            self._calls_since_sweep = 0
+        self._calls_since_sweep += 1
 
     async def check_request(
         self,
@@ -97,20 +140,20 @@ class RateLimit:
         key = self._get_key(identifier)
 
         async with self._lock:
-            if key not in self._request_counts:
-                self._request_counts[key] = []
+            now = time.monotonic()
+            self._maybe_sweep(now)
 
-            # Clean old entries
-            self._request_counts[key] = self._clean_old_entries(
-                self._request_counts[key],
-                self.window_seconds,
-            )
+            # Clean old entries and evict empty bucket
+            entries = self._trim_request_key(key, now)
 
             # Check limit
-            if len(self._request_counts[key]) >= self.rpm:
+            if len(entries) >= self.rpm:
                 # Calculate retry after
-                oldest = self._request_counts[key][0]
-                retry_after = oldest + self.window_seconds - time.time()
+                if entries:
+                    oldest = entries[0]
+                    retry_after = oldest + self.window_seconds - now
+                else:
+                    retry_after = self.window_seconds
 
                 raise RateLimitExceeded(
                     f"Rate limit exceeded: {self.rpm} requests per {self.window_seconds}s",
@@ -120,7 +163,7 @@ class RateLimit:
                 )
 
             # Record request
-            self._request_counts[key].append(time.time())
+            self._request_counts.setdefault(key, []).append(now)
             return True
 
     async def check_tokens(
@@ -146,22 +189,20 @@ class RateLimit:
         key = self._get_key(identifier)
 
         async with self._lock:
-            if key not in self._token_counts:
-                self._token_counts[key] = []
+            now = time.monotonic()
+            self._maybe_sweep(now)
 
-            # Clean old entries
-            self._token_counts[key] = [
-                (t, c) for t, c in self._token_counts[key] if t > time.time() - self.window_seconds
-            ]
+            # Clean old entries and evict empty bucket
+            entries = self._trim_token_key(key, now)
 
             # Sum current tokens
-            current_tokens = sum(c for _, c in self._token_counts[key])
+            current_tokens = sum(c for _, c in entries)
 
             if current_tokens + token_count > self.tpm:
                 # Calculate retry after
-                if self._token_counts[key]:
-                    oldest = self._token_counts[key][0][0]
-                    retry_after = oldest + self.window_seconds - time.time()
+                if entries:
+                    oldest = entries[0][0]
+                    retry_after = oldest + self.window_seconds - now
                 else:
                     retry_after = self.window_seconds
 
@@ -173,7 +214,7 @@ class RateLimit:
                 )
 
             # Record tokens
-            self._token_counts[key].append((time.time(), token_count))
+            self._token_counts.setdefault(key, []).append((now, token_count))
             return True
 
     async def record_tokens(
@@ -195,9 +236,10 @@ class RateLimit:
         key = self._get_key(identifier)
 
         async with self._lock:
-            if key not in self._token_counts:
-                self._token_counts[key] = []
-            self._token_counts[key].append((time.time(), token_count))
+            now = time.monotonic()
+            self._maybe_sweep(now)
+            self._trim_token_key(key, now)
+            self._token_counts.setdefault(key, []).append((now, token_count))
 
     def get_usage(
         self,
@@ -212,15 +254,12 @@ class RateLimit:
             Dict with current usage stats
         """
         key = self._get_key(identifier)
+        now = time.monotonic()
 
-        # Clean and count
-        requests = self._clean_old_entries(
-            self._request_counts.get(key, []),
-            self.window_seconds,
-        )
-        tokens = sum(
-            c for t, c in self._token_counts.get(key, []) if t > time.time() - self.window_seconds
-        )
+        # Clean, evict empty buckets, and count
+        requests = self._trim_request_key(key, now)
+        token_entries = self._trim_token_key(key, now)
+        tokens = sum(c for _, c in token_entries)
 
         return {
             "requests": len(requests),
@@ -239,6 +278,7 @@ class RateLimit:
         if identifier is None:
             self._request_counts.clear()
             self._token_counts.clear()
+            self._calls_since_sweep = 0
         else:
             key = self._get_key(identifier)
             self._request_counts.pop(key, None)
