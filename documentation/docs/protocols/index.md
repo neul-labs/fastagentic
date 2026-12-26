@@ -79,30 +79,30 @@ By implementing both protocols, FastAgentic provides:
 
 ## Quick Start
 
+Creating an `App` registers the MCP schema (`GET /mcp/schema`) and the
+A2A agent card (`GET /.well-known/agent.json`) by default. To add MCP
+discovery and invocation routes and A2A task delegation routes, use
+the protocol configuration functions:
+
 ```python
 from fastagentic import App
-from fastagentic.adapters.pydanticai import PydanticAIAdapter
-from fastagentic.protocols import enable_a2a, enable_mcp
+from fastagentic.protocols import configure_a2a, configure_mcp
 
 app = App(
     title="Support Triage",
     version="1.0.0",
 )
 
-# Enable both protocols
-enable_mcp(app)      # /mcp/schema, /mcp/tools, stdio transport
-enable_a2a(app)      # /.well-known/agent.json, /a2a/tasks
-
-# Register an agent - automatically exposed via both protocols
-@app.agent_endpoint(
-    path="/triage",
-    runnable=PydanticAIAdapter(triage_agent),
-    a2a_skill="support-triage",  # A2A skill name
-    mcp_tool="triage_ticket",    # MCP tool name
-)
-async def triage(ticket: TicketIn) -> TicketOut:
-    ...
+configure_mcp(app, path_prefix="/mcp")
+configure_a2a(app)
 ```
+
+This example adds HTTP routes without requiring an agent framework or an
+LLM API key. MCP routes include `GET /mcp/discovery` and `GET /mcp/tools`;
+A2A routes include `POST /a2a/tasks` and `GET /a2a/tasks/{task_id}`.
+Register tools, resources, prompts and agent endpoints to expose actual
+capabilities. See the [MCP implementation](mcp.md) for stdio transport
+and the [A2A integration](a2a.md) for task delegation.
 
 ## Learn More
 
