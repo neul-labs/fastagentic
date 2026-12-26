@@ -230,6 +230,13 @@ When resuming, the adapter:
 2. Sets `_is_resumed = True` on the run context
 3. Emits a `NODE_START` event with `name: "__resume__"`
 
+## Token Usage
+
+When the crew returns `token_usage`, the adapter adds the prompt, completion,
+and total token counts to the FastAgentic run context (`ctx.usage`), for
+both invoke and streaming execution. Older results without usage information
+leave the existing counters unchanged.
+
 ## Native Streaming (CrewAI 0.30+)
 
 For CrewAI versions with event bus support, the adapter uses native token streaming:
