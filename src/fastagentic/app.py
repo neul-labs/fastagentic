@@ -712,7 +712,7 @@ class App:
         tools = get_tools()
         if name not in tools:
             raise KeyError(name)
-        _defn, func = tools[name]
+        definition, func = tools[name]
 
         hctx = hook_context_for(
             ctx,
@@ -725,7 +725,7 @@ class App:
 
         tool_args = hctx.tool_input if isinstance(hctx.tool_input, dict) else {}
         try:
-            result = func(**tool_args)
+            result = func(**definition.parse_arguments(tool_args))
             if inspect.isawaitable(result):
                 result = await result
         except Exception as e:
