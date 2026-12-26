@@ -107,16 +107,17 @@ async def run_workflow(input: WorkflowInput) -> WorkflowOutput:
 
 **Node-Level Streaming**
 
-Events emitted for each node:
+`LangGraphAdapter.stream_events()` emits `node_start` and `node_end` only when
+the chain name matches `metadata.langgraph_node`. Token and tool events carry
+the source node in `data["node"]`, or `None` if LangGraph omits it.
 
 ```
-node_start: {node: "research", state: {...}}
-token: {content: "Researching..."}
-tool_call: {tool: "search", args: {...}}
-tool_result: {tool: "search", output: [...]}
-node_end: {node: "research", result: {...}}
-checkpoint: {checkpoint_id: "...", node: "research"}
-node_start: {node: "write", state: {...}}
+node_start: {name: "research"}
+token: {content: "Researching...", node: "research"}
+tool_call: {name: "search", input: {...}, node: "research"}
+tool_result: {name: "search", output: [...], node: "research"}
+node_end: {name: "research", output: {...}}
+node_start: {name: "write"}
 ...
 ```
 
@@ -169,11 +170,12 @@ workflow.add_conditional_edges("analyze", route, {
 })
 ```
 
-FastAgentic streams the decision:
+When `route` selects the review branch, `stream_events()` shows the transition
+through the two graph nodes. The routing function receives no node events.
+
 ```
-node_end: {node: "analyze", result: {...}}
-edge: {from: "analyze", to: "human_review", condition: "needs_review=True"}
-node_start: {node: "human_review", ...}
+node_end: {name: "analyze", output: {needs_review: true}}
+node_start: {name: "human_review"}
 ```
 
 ## Configuration Options
@@ -202,12 +204,11 @@ LangGraphAdapter(
 
 | Event | Description | Payload |
 |-------|-------------|---------|
-| `node_start` | Node begins | `{node, state, timestamp}` |
-| `node_end` | Node completes | `{node, result, duration}` |
-| `edge` | Transition occurs | `{from, to, condition}` |
+| `node_start` | Node begins | `{name}` |
+| `node_end` | Node completes | `{name, output}` |
 | `token` | LLM output | `{content, node}` |
-| `tool_call` | Tool invoked | `{tool, args, node}` |
-| `tool_result` | Tool returns | `{tool, output, node}` |
+| `tool_call` | Tool invoked | `{name, input, node}` |
+| `tool_result` | Tool returns | `{name, output, node}` |
 | `checkpoint` | State saved | `{checkpoint_id, node}` |
 | `interrupt` | Human input needed | `{node, state, reason}` |
 

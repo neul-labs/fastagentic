@@ -277,6 +277,11 @@ class LangGraphAdapter(BaseAdapter):
         event_type = event.get("event", "")
         data = event.get("data", {})
         name = event.get("name", "")
+        node = (event.get("metadata") or {}).get("langgraph_node")
+
+        # Nested runnables inherit the node's metadata but have their own names.
+        if event_type in ("on_chain_start", "on_chain_end") and (node is None or name != node):
+            return None
 
         if event_type == "on_chain_start":
             return StreamEvent(
@@ -299,21 +304,21 @@ class LangGraphAdapter(BaseAdapter):
                 if content:
                     return StreamEvent(
                         type=StreamEventType.TOKEN,
-                        data={"content": content},
+                        data={"content": content, "node": node},
                         run_id=run_id,
                     )
 
         elif event_type == "on_tool_start":
             return StreamEvent(
                 type=StreamEventType.TOOL_CALL,
-                data={"name": name, "input": data.get("input")},
+                data={"name": name, "input": data.get("input"), "node": node},
                 run_id=run_id,
             )
 
         elif event_type == "on_tool_end":
             return StreamEvent(
                 type=StreamEventType.TOOL_RESULT,
-                data={"name": name, "output": data.get("output")},
+                data={"name": name, "output": data.get("output"), "node": node},
                 run_id=run_id,
             )
 
