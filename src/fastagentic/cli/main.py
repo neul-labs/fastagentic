@@ -1362,7 +1362,7 @@ def mcp_call(
         import asyncio
         import inspect
 
-        result = tool_fn(**input_data)
+        result = tool_fn(**tool_defn.parse_arguments(input_data))
         if inspect.iscoroutine(result):
             result = asyncio.run(result)
         console.print("\n[bold]Result:[/bold]")

@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- MCP tool schemas now resolve postponed type annotations, so parameters such as `int` and `list[int]` are no longer advertised as strings (#41).
+- MCP tools resolve postponed annotations per input and validate nested Pydantic model arguments against the advertised schema (#41).
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 
 - MCP HTTP resource reads now support synchronous handlers without returning HTTP 500 (#51).
