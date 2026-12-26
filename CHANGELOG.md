@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP HTTP resource reads now support synchronous handlers without returning HTTP 500 (#51).
 - `CostTracker.get_pricing` prices a versioned id by the longest known model name it starts with, so `gpt-4o-mini-2024-07-18` is no longer charged as `gpt-4o`, and a partial name such as `gpt` no longer matches any model (#55).
 - Token and tool streaming on the CrewAI events bus.
+- CrewAI token counts now contribute to the run's usage totals, including streaming calls (#40).
 - S3 checkpoint deletion now removes only the targeted checkpoint.
 - MCP setup commands and docs.
 - Helm runtime chart rendering and health probes.
