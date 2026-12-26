@@ -502,3 +502,9 @@ class TestA2APing:
             "http://agent.test/.well-known/agent-card.json",
             "http://agent.test/.well-known/agent.json",
         ]
+
+    def test_does_not_try_legacy_path_on_server_error(self) -> None:
+        card = "http://agent.test/.well-known/agent-card.json"
+        code, requested = self._run({card: 500, "http://agent.test/.well-known/agent.json": 200})
+        assert code == 1
+        assert requested == [card]
