@@ -199,6 +199,13 @@ The adapter persists:
 - Cost counters per agent
 - Delegation chain
 
+## Token Usage
+
+When the crew returns `token_usage`, the adapter adds the prompt, completion,
+and total token counts to the FastAgentic run context (`ctx.usage`), for
+both invoke and streaming execution. Older results without usage information
+leave the existing counters unchanged.
+
 ## Common Patterns
 
 ### Research and Writing Crew
