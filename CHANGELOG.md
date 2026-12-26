@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP setup commands and docs.
 - Helm runtime chart rendering and health probes.
 - Export `VariableType` from `fastagentic.prompts` and `InMemoryWorkerRegistry` from `fastagentic.cluster`, and correct related documentation imports.
+- Correct the MCP and A2A protocol quickstart examples (#84).
+
 
 ## [1.2.2] - 2026-05-06
 
