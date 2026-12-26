@@ -42,9 +42,9 @@ class Timeout:
             checkpoint_ms=5000,   # 5 seconds for checkpoints
         )
 
-        @agent_endpoint(path="/analyze", timeout=timeout)
-        async def analyze(input: Input) -> Output:
-            ...
+        @agent_endpoint(path="/analyze")
+        async def analyze(text: str) -> str:
+            return await timeout.execute_llm_call(call_llm, text)
     """
 
     total_ms: int = 300000  # 5 minutes

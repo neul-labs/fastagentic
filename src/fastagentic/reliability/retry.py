@@ -47,9 +47,9 @@ class RetryPolicy:
             retry_on=["rate_limit", "timeout"],
         )
 
-        @agent_endpoint(path="/analyze", retry=policy)
-        async def analyze(input: Input) -> Output:
-            ...
+        @agent_endpoint(path="/analyze")
+        async def analyze(text: str) -> str:
+            return await policy.execute(call_llm, text)
     """
 
     max_attempts: int = 3
