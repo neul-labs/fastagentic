@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import Any, ParamSpec, TypeVar, overload
+from typing import Any, ParamSpec, TypeVar, get_type_hints, overload
 
 from pydantic import BaseModel
 
@@ -63,11 +63,11 @@ def reset_registries() -> None:
 def _extract_parameters_from_signature(func: Callable[..., Any]) -> dict[str, Any]:
     """Extract JSON Schema parameters from function signature."""
     sig = inspect.signature(func)
-    hints = {}
     try:
-        hints = func.__annotations__
-    except AttributeError:
-        pass
+        hints = get_type_hints(func, include_extras=True)
+    except Exception:
+        # An unresolved forward reference should not prevent tool registration.
+        hints = getattr(func, "__annotations__", {})
 
     properties: dict[str, Any] = {}
     required: list[str] = []

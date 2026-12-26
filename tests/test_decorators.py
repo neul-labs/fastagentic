@@ -1,11 +1,39 @@
 """Tests for FastAgentic decorators."""
 
 from fastagentic import prompt, resource, tool
-from fastagentic.decorators import get_prompts, get_resources, get_tools
+from fastagentic.decorators import get_prompts, get_resources, get_tools, reset_registries
+from tests.postponed_tools import register_scale_tool
 
 
 class TestToolDecorator:
     """Tests for the @tool decorator."""
+
+    def teardown_method(self) -> None:
+        reset_registries()
+
+    def test_tool_with_postponed_annotations(self) -> None:
+        register_scale_tool()
+
+        parameters = get_tools()["scale"][0].parameters
+        assert parameters["properties"] == {
+            "values": {"type": "array", "items": {"type": "integer"}},
+            "factor": {"type": "integer"},
+        }
+        assert parameters["required"] == ["values"]
+
+    def test_tool_with_unresolved_forward_reference(self) -> None:
+        # A local type is not available in the function's module globals.
+        class LocalOptions:
+            pass
+
+        @tool
+        def repeat(count: int, options: "LocalOptions") -> int:
+            return count
+
+        assert get_tools()["repeat"][0].parameters["properties"] == {
+            "count": {"type": "integer"},
+            "options": {"type": "string"},
+        }
 
     def test_tool_with_args(self) -> None:
         """Test tool decorator with arguments."""
