@@ -4,7 +4,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter, ValidationError
 
 T = TypeVar("T")
 AsyncCallable = Callable[..., Any]
@@ -47,6 +47,10 @@ class StreamEvent(BaseModel):
     timestamp: float | None = None
 
 
+class ToolInputError(ValueError):
+    """A supplied argument failed validation before the tool ran."""
+
+
 class ToolDefinition(BaseModel):
     """Definition of a tool for MCP/OpenAPI schemas."""
 
@@ -54,6 +58,22 @@ class ToolDefinition(BaseModel):
     description: str
     parameters: dict[str, Any] = Field(default_factory=dict)
     scopes: list[str] = Field(default_factory=list)
+
+    # Runtime adapters do not belong in the serialized tool definition.
+    _model_adapters: dict[str, TypeAdapter[Any]] = PrivateAttr(default_factory=dict)
+
+    def parse_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Convert JSON model arguments without modifying the hook input."""
+        if not self._model_adapters:
+            return arguments
+        parsed = arguments.copy()
+        for key, adapter in self._model_adapters.items():
+            if key in parsed:
+                try:
+                    parsed[key] = adapter.validate_python(parsed[key])
+                except ValidationError as exc:
+                    raise ToolInputError(f"Invalid tool argument: {key}") from exc
+        return parsed
 
 
 class ResourceDefinition(BaseModel):

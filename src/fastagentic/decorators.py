@@ -5,9 +5,10 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import Any, ParamSpec, TypeVar, get_type_hints, overload
+from types import SimpleNamespace
+from typing import Any, ParamSpec, TypeVar, get_args, get_origin, get_type_hints, overload
 
-from pydantic import BaseModel
+from pydantic import BaseModel, PydanticUserError, TypeAdapter
 
 from fastagentic.types import (
     EndpointDefinition,
@@ -60,14 +61,39 @@ def reset_registries() -> None:
     _endpoints = {}
 
 
-def _extract_parameters_from_signature(func: Callable[..., Any]) -> dict[str, Any]:
-    """Extract JSON Schema parameters from function signature."""
-    sig = inspect.signature(func)
+def _tool_hints(func: Callable[..., Any]) -> dict[str, Any]:
+    """Keep resolvable inputs even if another annotation is unavailable."""
     try:
-        hints = get_type_hints(func, include_extras=True)
+        return get_type_hints(func, include_extras=True)
     except Exception:
-        # An unresolved forward reference should not prevent tool registration.
-        hints = getattr(func, "__annotations__", {})
+        # A single missing type, even on the return value, invalidates all hints.
+        hints = dict(getattr(func, "__annotations__", {}))
+        namespace = getattr(inspect.unwrap(func), "__globals__", {})
+        for name, hint in hints.items():
+            if name == "return" or not isinstance(hint, str):
+                continue
+            field = SimpleNamespace(__annotations__={name: hint})
+            try:
+                hints[name] = get_type_hints(field, globalns=namespace, include_extras=True)[name]
+            except Exception:
+                # Leave just this annotation in its original form.
+                continue
+        return hints
+
+
+def _is_model_input(annotation: Any) -> bool:
+    """Recognize the model and list-of-model inputs supported by tools."""
+    while get_origin(annotation) is list and get_args(annotation):
+        annotation = get_args(annotation)[0]
+    return isinstance(annotation, type) and issubclass(annotation, BaseModel)
+
+
+def _extract_parameters_from_signature(
+    func: Callable[..., Any], *, model_adapters: dict[str, TypeAdapter[Any]] | None = None
+) -> dict[str, Any]:
+    """Extract JSON Schema parameters and retain adapters for structured inputs."""
+    sig = inspect.signature(func)
+    hints = _tool_hints(func)
 
     properties: dict[str, Any] = {}
     required: list[str] = []
@@ -77,9 +103,23 @@ def _extract_parameters_from_signature(func: Callable[..., Any]) -> dict[str, An
             continue
 
         param_type = hints.get(name, Any)
-        param_schema = _type_to_json_schema(param_type)
-
-        properties[name] = param_schema
+        if _is_model_input(param_type):
+            try:
+                adapter: TypeAdapter[Any] = TypeAdapter(param_type)
+                # The parameter schema is embedded inside the tool input schema.
+                # Its references must resolve from the tool's document root.
+                properties[name] = adapter.json_schema(
+                    ref_template=f"#/properties/{name}/$defs/{{model}}"
+                )
+            except PydanticUserError as exc:
+                if exc.code != "class-not-fully-defined":
+                    raise
+                properties[name] = {"type": "string"}
+            else:
+                if model_adapters is not None:
+                    model_adapters[name] = adapter
+        else:
+            properties[name] = _type_to_json_schema(param_type)
 
         if param.default is inspect.Parameter.empty:
             required.append(name)
@@ -114,10 +154,6 @@ def _type_to_json_schema(python_type: Any) -> dict[str, Any]:
 
     if origin is dict:
         return {"type": "object"}
-
-    # Check if it's a Pydantic model
-    if isinstance(python_type, type) and issubclass(python_type, BaseModel):
-        return python_type.model_json_schema()
 
     # Default fallback
     return {"type": "string"}
@@ -160,8 +196,8 @@ def tool(
         tool_name = name or fn.__name__
         tool_description = description or fn.__doc__ or ""
 
-        # Extract parameters from signature
-        parameters = _extract_parameters_from_signature(fn)
+        model_adapters: dict[str, TypeAdapter[Any]] = {}
+        parameters = _extract_parameters_from_signature(fn, model_adapters=model_adapters)
 
         definition = ToolDefinition(
             name=tool_name,
@@ -170,6 +206,7 @@ def tool(
             scopes=scopes or [],
         )
 
+        definition._model_adapters = model_adapters
         _tools[tool_name] = (definition, fn)
 
         @functools.wraps(fn)

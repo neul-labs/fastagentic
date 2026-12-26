@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/ready` reports an initialized PostgreSQL durable store as ready, and its engine is now disposed on shutdown (#43).
 - `RateLimit` now evicts idle/expired request and token buckets (including via a periodic sweep every 1,000 calls) and uses `time.monotonic()` instead of `time.time()` (#57).
 - The PydanticAI adapter examples now use `output_type` and `result.output` (#66).
-- MCP tool schemas now resolve postponed type annotations, so parameters such as `int` and `list[int]` are no longer advertised as strings (#41).
+- MCP tools resolve postponed annotations per input and validate nested Pydantic model arguments against the advertised schema (#41).
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 
 - A2A task, checkpoint and Redis memory timestamps are now timezone-aware UTC, so `created_at` and `updated_at` both carry `+00:00` (#50).
