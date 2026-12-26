@@ -58,6 +58,7 @@ async def summarize(text: str) -> str:
 
 ### Input Binding
 
+- `@tool` resolves postponed annotations (`from __future__ import annotations`) when building the MCP schema. For example, `list[int]` becomes an array of integers. If a forward reference cannot be resolved, the tool still registers using its original annotations.
 - Function parameters are mapped from the request body for JSON verbs (`POST`, `PUT`, `PATCH`) or query params for `GET`.
 - Use Pydantic models for structured inputs: `async def summarize(payload: SummaryRequest) -> SummaryResponse`.
 - MCP tool calls reuse the same model to validate JSON arguments.
