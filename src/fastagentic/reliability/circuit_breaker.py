@@ -57,9 +57,9 @@ class CircuitBreaker:
             reset_timeout_ms=30000,
         )
 
-        @agent_endpoint(path="/external", circuit_breaker=breaker)
-        async def call_external(input: Input) -> Output:
-            ...
+        @agent_endpoint(path="/external")
+        async def call_external(text: str) -> str:
+            return await breaker.execute(call_llm, text)
     """
 
     failure_threshold: int = 5
