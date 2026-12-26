@@ -418,3 +418,78 @@ class TestCostTrackingHook:
         assert result.action == HookResultAction.PROCEED
         assert "total_cost" in ctx.metadata
         assert ctx.metadata["total_cost"] > 0
+
+
+class TestPricingFromLitellm:
+    """Price from LiteLLM's table instead of the built-in one."""
+
+    def test_issue_example_models_are_priced(self):
+        litellm = pytest.importorskip("litellm")
+        tracker = CostTracker.from_litellm()
+
+        # The issue names "anthropic/claude-3-5-haiku-20241022"; the installed table
+        # currently spells that family with a provider suffix instead of a prefix, so
+        # use whichever keys this table actually has rather than pinning a spelling.
+        model = "gpt-4o-mini"
+        haiku = next(k for k in litellm.model_cost if "claude-3-5-haiku-20241022" in k)
+        for model in (model, haiku):
+            pricing = tracker.get_pricing(model)
+            assert pricing is not None, model
+            entry = litellm.model_cost[model]
+            assert pricing.input_cost_per_1k == pytest.approx(entry["input_cost_per_token"] * 1000)
+            assert pricing.output_cost_per_1k == pytest.approx(
+                entry["output_cost_per_token"] * 1000
+            )
+
+    def test_cached_read_price_is_carried_when_the_table_has_one(self):
+        litellm = pytest.importorskip("litellm")
+        tracker = CostTracker.from_litellm()
+
+        priced = [
+            m
+            for m in litellm.model_cost
+            if isinstance(litellm.model_cost[m], dict)
+            and litellm.model_cost[m].get("cache_read_input_token_cost") is not None
+        ]
+        assert priced, "the installed table has no cached-input price to check"
+        model = priced[0]
+        assert tracker.get_pricing(model).cached_input_cost_per_1k == pytest.approx(
+            litellm.model_cost[model]["cache_read_input_token_cost"] * 1000
+        )
+
+    def test_custom_pricing_wins_over_the_table(self):
+        pytest.importorskip("litellm")
+        tracker = CostTracker.from_litellm(
+            pricing={"gpt-4o-mini": ModelPricing("gpt-4o-mini", 1.0, 2.0)}
+        )
+        assert tracker.get_pricing("gpt-4o-mini").input_cost_per_1k == 1.0
+
+    def test_entries_without_any_price_are_skipped(self):
+        pytest.importorskip("litellm")
+        from fastagentic.cost.tracker import _pricing_from_litellm
+
+        pricing = _pricing_from_litellm(
+            {
+                "priced": {"input_cost_per_token": 0.000001, "output_cost_per_token": 0.000002},
+                "embedding-only": {"input_cost_per_token": 0.0000001},
+                "unpriced": {"max_tokens": 100},
+                "not-a-dict": 3,
+            }
+        )
+        assert set(pricing) == {"priced", "embedding-only"}
+        assert pricing["embedding-only"].output_cost_per_1k == 0.0
+        assert pricing["priced"].cached_input_cost_per_1k is None
+
+    def test_missing_litellm_raises_an_import_error_naming_the_extra(self, monkeypatch):
+        import builtins
+
+        real_import = builtins.__import__
+
+        def no_litellm(name, *args, **kwargs):
+            if name == "litellm":
+                raise ImportError("no litellm")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", no_litellm)
+        with pytest.raises(ImportError, match=r"fastagentic\[litellm\]"):
+            CostTracker.from_litellm()
