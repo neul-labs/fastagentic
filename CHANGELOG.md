@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `run_opaque(..., use_cache=False)` always runs the agent, and `hooks=` / `policy_fingerprint=` feed the cache key.
 - `App.call_tool`, used by MCP HTTP and stdio tool calls, and `dispatch_llm_call` for custom LLM calls.
-- `CostTracker.from_litellm()` builds a tracker from a LiteLLM price table, so per-token prices come from the same source the LiteLLM integration already reads.
+- `CostTracker.from_litellm()` builds a tracker from `litellm.model_cost`, the price table in the installed LiteLLM package, so per-token prices come from the same table the LiteLLM integration already reads.
 
 ### Changed
 
