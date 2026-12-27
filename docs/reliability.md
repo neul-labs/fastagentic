@@ -368,34 +368,6 @@ Patterns can be combined:
 @agent_endpoint(
     path="/resilient",
     runnable=...,
-
-    # Retry on transient failures
-    retry=RetryPolicy(
-        max_attempts=3,
-        backoff="exponential",
-        retry_on=["rate_limit", "timeout"],
-    ),
-
-    # Circuit breaker for downstream protection
-    circuit_breaker=CircuitBreaker(
-        failure_threshold=5,
-        reset_timeout_ms=30000,
-    ),
-
-    # Timeout to prevent runaway execution
-    timeout=Timeout(
-        total_ms=120000,
-        llm_call_ms=30000,
-    ),
-
-    # Fallback when primary fails
-    fallback=FallbackChain(
-        primary="gpt-4o",
-        fallbacks=[{"model": "gpt-4o-mini", "on": ["rate_limit"]}],
-    ),
-
-    # Rate limiting
-    rate_limit={"requests_per_minute": 50},
 )
 async def resilient_task(input: Input) -> Output:
     ...
