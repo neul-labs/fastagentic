@@ -342,10 +342,12 @@ class App:
                 },
             }
 
-            # Include middleware metrics if available
-            for middleware in self._fastapi.middleware_stack.app.__dict__.get("_middleware", []):
-                if hasattr(middleware, "get_metrics"):
-                    metrics_data["middleware"] = middleware.get_metrics()
+            # Include middleware metrics if available, walking the built stack chain
+            node = self._fastapi.middleware_stack
+            while node is not None:
+                if hasattr(node, "get_metrics"):
+                    metrics_data.setdefault("middleware", {}).update(node.get_metrics())
+                node = getattr(node, "app", None)
 
             return metrics_data
 
