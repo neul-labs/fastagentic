@@ -89,7 +89,7 @@ class RateLimit:
             True if request is allowed
 
         Raises:
-            RateLimitError: If rate limit exceeded
+            RateLimitExceeded: If rate limit exceeded
         """
         if self.rpm is None:
             return True
@@ -138,7 +138,7 @@ class RateLimit:
             True if tokens are allowed
 
         Raises:
-            RateLimitError: If token limit exceeded
+            RateLimitExceeded: If token limit exceeded
         """
         if self.tpm is None:
             return True

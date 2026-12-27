@@ -47,7 +47,7 @@ class RetryPolicy:
             retry_on=["rate_limit", "timeout"],
         )
 
-        @agent_endpoint(path="/analyze", retry=policy)
+        @agent_endpoint(path="/analyze")
         async def analyze(input: Input) -> Output:
             ...
     """

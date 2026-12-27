@@ -28,24 +28,7 @@ from fastagentic.reliability import RetryPolicy
 
 @agent_endpoint(
     path="/analyze",
-    runnable=...,
-    retry=RetryPolicy(
-        max_attempts=3,
-        backoff="exponential",      # or "fixed", "linear"
-        initial_delay_ms=1000,      # 1 second
-        max_delay_ms=30000,         # 30 seconds cap
-        jitter=True,                # Add randomness to prevent thundering herd
-        retry_on=[
-            "rate_limit",           # Retry on rate limit errors
-            "timeout",              # Retry on timeouts
-            "server_error",         # Retry on 5xx errors
-        ],
-        # Don't retry these
-        no_retry_on=[
-            "invalid_input",        # Client errors
-            "auth_error",           # Auth failures
-        ],
-    ),
+    runnable=...
 )
 async def analyze(data: DataInput) -> AnalysisResult:
     ...
@@ -116,26 +99,7 @@ from fastagentic.reliability import CircuitBreaker
 
 @agent_endpoint(
     path="/external-api",
-    runnable=...,
-    circuit_breaker=CircuitBreaker(
-        # Failure threshold to open circuit
-        failure_threshold=5,        # Open after 5 failures
-        failure_window_ms=60000,    # Within 60 seconds
-
-        # Recovery
-        reset_timeout_ms=30000,     # Try again after 30 seconds
-        half_open_requests=2,       # Allow 2 test requests in half-open
-
-        # Success threshold to close
-        success_threshold=3,        # Close after 3 successes in half-open
-
-        # What counts as failure
-        failure_on=[
-            "timeout",
-            "server_error",
-            "connection_error",
-        ],
-    ),
+    runnable=...
 )
 async def call_external(request: Request) -> Response:
     ...
@@ -188,19 +152,14 @@ except CircuitOpenError as e:
 ### Per-Dependency Circuits
 
 ```python
-from fastagentic.reliability import CircuitBreakerRegistry
+from fastagentic.reliability import CircuitBreaker
 
-# Shared circuit breaker registry
-circuits = CircuitBreakerRegistry()
+# Share breaker instances through a plain dict
+circuits = {"openai": CircuitBreaker(failure_threshold=5)}
 
 @agent_endpoint(
     path="/multi-api",
-    runnable=...,
-    circuit_breakers={
-        "openai": CircuitBreaker(failure_threshold=5),
-        "anthropic": CircuitBreaker(failure_threshold=3),
-        "database": CircuitBreaker(failure_threshold=10),
-    },
+    runnable=...
 )
 async def multi_call(request: Request) -> Response:
     ...
@@ -229,13 +188,7 @@ from fastagentic.reliability import Timeout
 
 @agent_endpoint(
     path="/analyze",
-    runnable=...,
-    timeout=Timeout(
-        total_ms=300000,            # 5 minutes total
-        llm_call_ms=60000,          # 1 minute per LLM call
-        tool_call_ms=30000,         # 30 seconds per tool
-        checkpoint_ms=5000,         # 5 seconds for checkpointing
-    ),
+    runnable=...
 )
 async def analyze(data: DataInput) -> AnalysisResult:
     ...
@@ -253,11 +206,11 @@ async def analyze(data: DataInput) -> AnalysisResult:
 ### Timeout Behavior
 
 ```python
-from fastagentic.reliability import TimeoutError
+from fastagentic.reliability import TimeoutExceeded
 
 try:
     result = await analyze(data)
-except TimeoutError as e:
+except TimeoutExceeded as e:
     print(f"Timeout after {e.elapsed_ms}ms")
     print(f"Stage: {e.stage}")  # "llm_call", "tool_call", "total"
 
@@ -272,12 +225,7 @@ except TimeoutError as e:
 @agent_endpoint(
     path="/long-task",
     runnable=...,
-    durable=True,
-    timeout=Timeout(
-        total_ms=60000,
-        # On timeout, save checkpoint instead of failing
-        on_timeout="checkpoint",  # or "fail", "warn"
-    ),
+    durable=True
 )
 async def long_task(input: Input) -> Output:
     ...
@@ -315,14 +263,7 @@ app = App(
 ```python
 @agent_endpoint(
     path="/critical",
-    runnable=...,
-    fallback=FallbackChain(
-        primary="claude-3-opus",
-        fallbacks=[
-            {"model": "claude-3-sonnet", "on": ["rate_limit"]},
-            {"model": "gpt-4o", "on": ["rate_limit", "timeout"]},  # Cross-provider
-        ],
-    ),
+    runnable=...
 )
 async def critical_task(input: Input) -> Output:
     ...
@@ -335,17 +276,7 @@ from fastagentic.reliability import StrategyFallback
 
 @agent_endpoint(
     path="/flexible",
-    runnable=...,
-    fallback=StrategyFallback(
-        strategies=[
-            # Try full agent first
-            {"runnable": full_agent, "timeout_ms": 30000},
-            # Fall back to simpler chain
-            {"runnable": simple_chain, "timeout_ms": 10000},
-            # Last resort: cached response
-            {"runnable": cached_lookup, "timeout_ms": 1000},
-        ],
-    ),
+    runnable=...
 )
 async def flexible_task(input: Input) -> Output:
     ...
@@ -397,11 +328,7 @@ app = App(
 ```python
 @agent_endpoint(
     path="/expensive",
-    runnable=...,
-    rate_limit={
-        "requests_per_minute": 10,
-        "tokens_per_minute": 50000,
-    },
+    runnable=...
 )
 async def expensive_task(input: Input) -> Output:
     ...
@@ -410,11 +337,11 @@ async def expensive_task(input: Input) -> Output:
 ### Rate Limit Response
 
 ```python
-from fastagentic.reliability import RateLimitError
+from fastagentic.reliability import RateLimitExceeded
 
 try:
     result = await expensive_task(input)
-except RateLimitError as e:
+except RateLimitExceeded as e:
     print(f"Rate limited: {e.limit_type}")  # "rpm", "tpm"
     print(f"Retry after: {e.retry_after_ms}ms")
     print(f"Current usage: {e.current}/{e.limit}")
