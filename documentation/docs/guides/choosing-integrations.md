@@ -18,6 +18,21 @@ FastAgentic provides hooks to integrate specialized tools. Here's what each cate
 
 ---
 
+## What Ships Today
+
+| Integration | Status |
+|-------------|--------|
+| **Lakera** | Shipped — `fastagentic.integrations.lakera` |
+| **Langfuse** | Shipped — `fastagentic.integrations.langfuse` |
+| **Mem0** | Shipped — `fastagentic.integrations.mem0` |
+| **Portkey** | Shipped — `fastagentic.integrations.portkey` |
+| **Braintrust, LangSmith, Logfire, Zep, Guardrails AI, LiteLLM gateway** | Planned — not implemented in the current package |
+
+The comparison sections below are still useful for choosing a tool, but only
+the shipped integrations have importable modules. The rest are shown as
+planned features without runnable code.
+
+
 ## Start Simple
 
 Start with app-level hooks. Add integrations as the application's needs grow.
