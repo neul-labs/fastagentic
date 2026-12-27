@@ -406,6 +406,7 @@ class App:
         if not self.config.a2a_enabled:
             return
 
+        @self._fastapi.get("/.well-known/agent-card.json")
         @self._fastapi.get("/.well-known/agent.json")
         async def agent_card() -> dict[str, Any]:
             """Return the A2A Agent Card."""

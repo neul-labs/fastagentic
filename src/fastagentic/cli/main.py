@@ -1866,10 +1866,11 @@ def a2a_ping(
         import httpx
 
         # Get agent card
-        card_url = f"{url.rstrip('/')}/.well-known/agent.json"
-
+        base = url.rstrip("/")
         with httpx.Client(timeout=10.0) as client:
-            response = client.get(card_url)
+            response = client.get(f"{base}/.well-known/agent-card.json")
+            if response.status_code == 404:
+                response = client.get(f"{base}/.well-known/agent.json")
             if response.status_code == 200:
                 agent_card = response.json()
                 console.print("[green]Agent found![/green]\n")

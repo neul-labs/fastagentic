@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CheckpointManager` continues the sequence after checkpoints already stored for a run.
 
 ### Fixed
+- The A2A Agent Card is served at /.well-known/agent-card.json (legacy agent.json kept) and `a2a ping` tries it first.
 
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 
