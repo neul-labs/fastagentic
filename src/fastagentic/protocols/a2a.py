@@ -122,6 +122,7 @@ _task_store = InMemoryTaskStore()
 
 # Track background tasks for cleanup on shutdown
 _background_tasks: set[asyncio.Task[Any]] = set()
+_task_handles: dict[str, asyncio.Task[Any]] = {}
 
 
 def get_task_store() -> InMemoryTaskStore:
@@ -233,7 +234,9 @@ def configure_a2a(
             # Start task execution in background (tracked for cleanup)
             bg_task = asyncio.create_task(_execute_task(task_id, target_func, task_input))
             _background_tasks.add(bg_task)
+            _task_handles[task_id] = bg_task
             bg_task.add_done_callback(_background_tasks.discard)
+            bg_task.add_done_callback(lambda _t, tid=task_id: _task_handles.pop(tid, None))
 
             return JSONResponse(
                 content={
@@ -289,6 +292,10 @@ def configure_a2a(
             )
 
         cancelled = await _task_store.cancel(task_id)
+        if cancelled:
+            handle = _task_handles.get(task_id)
+            if handle is not None:
+                handle.cancel()
 
         return JSONResponse(
             content={
@@ -351,6 +358,9 @@ async def _execute_task(
         # Sanitize result to avoid leaking internal details
         if isinstance(result, dict):
             result = {k: v for k, v in result.items() if not k.startswith("_")}
+        current = await _task_store.get(task_id)
+        if current is not None and current.status == TaskStatus.CANCELLED:
+            return
         task.result = result
         task.status = TaskStatus.COMPLETED
     except asyncio.CancelledError:
