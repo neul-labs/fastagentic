@@ -112,6 +112,23 @@ class TestAppRoutes:
         routes = [r.path for r in app.fastapi.routes]
         assert "/ready" in routes
 
+    def test_metrics_endpoint_includes_middleware_metrics(self):
+        """Test /metrics includes middleware metrics after requests."""
+        from starlette.testclient import TestClient
+
+        app = App(title="Test")
+        client = TestClient(app.fastapi)
+
+        client.get("/health")
+        response = client.get("/metrics")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "middleware" in data
+        assert data["middleware"]["request_count"] >= 2
+        assert data["middleware"]["error_count"] == 0
+        assert data["middleware"]["instance_id"] == app.instance_id
+
     def test_mcp_routes_when_enabled(self):
         """Test MCP routes are registered when enabled."""
         app = App(title="Test", mcp_enabled=True)
