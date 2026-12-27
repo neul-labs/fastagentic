@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -120,7 +122,7 @@ class FallbackChain:
         for model in models:
             try:
                 kwargs[model_kwarg] = model
-                if asyncio.iscoroutinefunction(func):
+                if inspect.iscoroutinefunction(func):
                     return await func(*args, **kwargs)
                 else:
                     return func(*args, **kwargs)
@@ -183,7 +185,7 @@ class StrategyFallback:
                 continue
 
             try:
-                if asyncio.iscoroutinefunction(func):
+                if inspect.iscoroutinefunction(func):
                     return await func(*args, **kwargs)
                 else:
                     return func(*args, **kwargs)

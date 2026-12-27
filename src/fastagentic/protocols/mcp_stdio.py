@@ -6,6 +6,8 @@ like Claude Desktop, VS Code extensions, etc.
 
 from __future__ import annotations
 
+import inspect
+
 import asyncio
 import json
 import sys
@@ -259,7 +261,7 @@ class MCPStdioTransport:
             return
 
         try:
-            if asyncio.iscoroutinefunction(resource_func):
+            if inspect.iscoroutinefunction(resource_func):
                 result = await resource_func()
             else:
                 result = resource_func()
@@ -312,7 +314,7 @@ class MCPStdioTransport:
         _, func = prompts[prompt_name]
 
         try:
-            if asyncio.iscoroutinefunction(func):
+            if inspect.iscoroutinefunction(func):
                 result = await func(**arguments)
             else:
                 result = func(**arguments)

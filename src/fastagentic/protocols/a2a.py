@@ -5,6 +5,8 @@ Implements the A2A v0.3 specification for agent interoperability.
 
 from __future__ import annotations
 
+import inspect
+
 import asyncio
 import uuid
 from dataclasses import dataclass, field
@@ -343,7 +345,7 @@ async def _execute_task(
 
     try:
         # Call the endpoint function
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             result = await func(**input)
         else:
             result = func(**input)

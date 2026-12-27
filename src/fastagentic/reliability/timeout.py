@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -97,7 +99,7 @@ class Timeout:
         timeout_seconds = timeout / 1000.0
 
         try:
-            if asyncio.iscoroutinefunction(func):
+            if inspect.iscoroutinefunction(func):
                 return await asyncio.wait_for(
                     func(*args, **kwargs),
                     timeout=timeout_seconds,

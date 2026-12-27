@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `App.call_tool`, used by MCP HTTP and stdio tool calls, and `dispatch_llm_call` for custom LLM calls.
 
 ### Changed
+- Use `inspect.iscoroutinefunction` instead of the deprecated `asyncio.iscoroutinefunction`.
 
 - `run_opaque` reuses a cached result only when the agent, its arguments, the registered hooks and the optional policy fingerprint all match.
 - Request, response, error, tool, LLM, node and checkpoint hooks are now dispatched; a hook rejection stops the action (HTTP 403 for agent endpoints).
