@@ -253,7 +253,12 @@ class App:
         if not store_url:
             return
 
-        if store_url.startswith("redis://"):
+        if not store_url.startswith(("redis://", "rediss://", "unix://", "postgres://", "postgresql://")):
+            scheme = store_url.split("://", 1)[0] if "://" in store_url else store_url.split(":", 1)[0]
+            logger.warning("Unsupported durable_store URL scheme", scheme=scheme)
+            return
+
+        if store_url.startswith(("redis://", "rediss://", "unix://")):
             try:
                 import redis.asyncio as redis
                 from redis.asyncio.connection import ConnectionPool
