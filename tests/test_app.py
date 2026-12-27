@@ -202,3 +202,56 @@ class TestAppMemory:
         """Test session_memory is None by default."""
         app = App(title="Test")
         assert app.session_memory is None
+
+
+class TestAppRunEndpoint:
+    """Tests for App.run_endpoint and REST endpoint delegation."""
+
+    def test_rest_endpoint_runs_runnable_with_input_model(self, monkeypatch):
+        """REST route invokes the endpoint's runnable via App.run_endpoint."""
+        from fastapi.testclient import TestClient
+        from pydantic import BaseModel
+
+        from fastagentic import decorators
+        from fastagentic.decorators import agent_endpoint
+
+        monkeypatch.setattr(decorators, "_endpoints", {})
+
+        class QueryIn(BaseModel):
+            query: str
+
+        class EchoAdapter:
+            async def invoke(self, payload, ctx):
+                return {"echo": payload.query, "endpoint": ctx.run.endpoint}
+
+        @agent_endpoint(path="/ask", runnable=EchoAdapter(), input_model=QueryIn)
+        async def ask(body: QueryIn) -> dict:
+            raise AssertionError("handler must not be called when runnable is present")
+
+        app = App(title="Test")
+        with TestClient(app.fastapi) as client:
+            resp = client.post("/ask", json={"query": "hello"})
+
+        assert resp.status_code == 200
+        assert resp.json() == {"result": {"echo": "hello", "endpoint": "/ask"}}
+
+    async def test_run_endpoint_validates_and_passes_user(self, monkeypatch):
+        """App.run_endpoint validates dict payloads and forwards user context."""
+        from pydantic import BaseModel
+
+        from fastagentic import decorators
+        from fastagentic.context import UserInfo
+        from fastagentic.decorators import agent_endpoint
+
+        monkeypatch.setattr(decorators, "_endpoints", {})
+
+        class ItemIn(BaseModel):
+            name: str
+
+        @agent_endpoint(path="/items", input_model=ItemIn)
+        async def handle_item(item: ItemIn, ctx) -> dict:
+            return {"name": item.name, "user_id": ctx.user.id if ctx.user else None}
+
+        app = App(title="Test")
+        result = await app.run_endpoint("/items", {"name": "widget"}, user=UserInfo(id="u-1"))
+        assert result == {"name": "widget", "user_id": "u-1"}

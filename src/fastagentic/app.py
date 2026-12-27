@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -518,43 +518,121 @@ class App:
             async def invoke_endpoint(
                 request: Request,
                 body: defn.input_model if defn.input_model else dict,  # type: ignore
-                _func: Callable[..., Any] = func,
-                _runnable: Any = runnable,
-                _defn: Any = defn,
+                _path: str = path,
             ) -> Response:
-                run_id = str(uuid.uuid4())
-                ctx = self._create_context(run_id, path, request)
-                hctx = hook_context_for(ctx, request=body)
-
                 try:
-                    await self.dispatch_hook("on_request", hctx)
-                    if _runnable and hasattr(_runnable, "invoke"):
-                        result = await _runnable.invoke(hctx.request, ctx)
-                    else:
-                        result = await _func(hctx.request, ctx=ctx)
-
-                    hctx.response = result
-                    await self.dispatch_hook("on_response", hctx)
-                    result = hctx.response
-
+                    result = await self.run_endpoint(_path, body, request=request)
                     if hasattr(result, "model_dump"):
                         return JSONResponse(content=result.model_dump())
                     return JSONResponse(content={"result": result})
+                except HTTPException:
+                    raise
                 except HookRejectedError as e:
                     return self._rejected_response(e)
-                except Exception as e:
-                    logger.exception("Error in endpoint", error=str(e))
-                    hctx.error = e
-                    try:
-                        await self.dispatch_hook("on_error", hctx)
-                    except Exception:
-                        logger.exception("on_error hook failed")
+                except Exception:
                     return JSONResponse(
                         status_code=500,
                         content={"error": "Internal server error"},
                     )
 
             self._add_endpoint_route(path, defn, invoke_endpoint)
+
+    @staticmethod
+    def _invoke_endpoint_func(
+        func: Callable[..., Any],
+        payload: Any,
+        ctx: AgentContext,
+    ) -> Any:
+        """Invoke an endpoint function matching its declared parameters."""
+        sig = inspect.signature(func)
+        params = sig.parameters
+        accepts_ctx = "ctx" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        positional_params = [
+            p
+            for p in params.values()
+            if p.name != "ctx"
+            and p.kind
+            in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.VAR_POSITIONAL,
+            )
+        ]
+        if positional_params:
+            if accepts_ctx:
+                return func(payload, ctx=ctx)
+            return func(payload)
+        if accepts_ctx:
+            return func(ctx=ctx)
+        return func()
+
+    async def run_endpoint(
+        self,
+        path: str,
+        payload: Any = None,
+        *,
+        user: UserInfo | None = None,
+        ctx: AgentContext | None = None,
+        run_id: str | None = None,
+        request: Request | None = None,
+    ) -> Any:
+        """Run a registered ``@agent_endpoint`` through validation, hooks, and its runnable.
+
+        Raises:
+            KeyError: No endpoint with that path is registered.
+            pydantic.ValidationError: Payload failed ``input_model`` validation.
+            HookRejectedError: A hook rejected the request or response.
+        """
+        endpoints = get_endpoints()
+        if path not in endpoints:
+            raise KeyError(path)
+        defn, func = endpoints[path]
+        runnable = getattr(func, "_fastagentic_runnable", None)
+
+        if defn.input_model is not None and not isinstance(payload, defn.input_model):
+            payload = defn.input_model.model_validate(payload)
+
+        if ctx is None:
+            resolved_run_id = run_id or str(uuid.uuid4())
+            if request is not None:
+                ctx = self._create_context(resolved_run_id, path, request)
+                if user is not None:
+                    ctx.run.user = user
+            else:
+                ctx = AgentContext(
+                    run=RunContext(
+                        run_id=resolved_run_id,
+                        endpoint=path,
+                        user=user,
+                    ),
+                    app=self,
+                )
+
+        hctx = hook_context_for(ctx, request=payload)
+        try:
+            await self.dispatch_hook("on_request", hctx)
+            if runnable is not None and hasattr(runnable, "invoke"):
+                result = runnable.invoke(hctx.request, ctx)
+            else:
+                result = self._invoke_endpoint_func(func, hctx.request, ctx)
+            if inspect.isawaitable(result):
+                result = await result
+
+            hctx.response = result
+            await self.dispatch_hook("on_response", hctx)
+            return hctx.response
+        except HookRejectedError:
+            raise
+        except Exception as e:
+            logger.exception("Error in endpoint", error=str(e))
+            hctx.error = e
+            try:
+                await self.dispatch_hook("on_error", hctx)
+            except Exception:
+                logger.exception("on_error hook failed")
+            raise
 
     def _add_endpoint_route(self, path: str, defn: Any, endpoint: Callable[..., Any]) -> None:
         """Register an endpoint route with a resolved request body type.

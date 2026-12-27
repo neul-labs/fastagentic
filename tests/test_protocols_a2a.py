@@ -1,10 +1,18 @@
 """Tests for A2A protocol."""
 
+import asyncio
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
+from pydantic import BaseModel, field_validator
 
-from fastagentic import App
+from fastagentic import App, decorators
+from fastagentic.context import UserInfo
 from fastagentic.decorators import agent_endpoint
+from fastagentic.hooks.base import Hook, HookContext, HookResult
+from fastagentic.protocols import a2a
 from fastagentic.protocols.a2a import (
     A2A_VERSION,
     A2ATask,
@@ -303,6 +311,230 @@ class TestA2AWithEndpoints:
         assert response.status_code == 404
         data = response.json()
         assert "not found" in data["error"].lower()
+
+
+class _TicketIn(BaseModel):
+    text: str
+
+    @field_validator("text")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be blank")
+        return value
+
+
+class _TicketOut(BaseModel):
+    summary: str
+    user_id: str | None = None
+
+
+class _FakeAdapter:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, Any]] = []
+
+    async def invoke(self, payload: Any, ctx: Any) -> dict[str, Any]:
+        self.calls.append((payload, ctx))
+        return {
+            "summary": f"adapter:{payload.text}",
+            "user_id": ctx.user.id if ctx.user else None,
+            "_secret": "do-not-expose",
+        }
+
+
+class _RecordingHook(Hook):
+    def __init__(self, *, reject_request: bool = False) -> None:
+        self.events: list[str] = []
+        self.reject_request = reject_request
+
+    async def on_request(self, ctx: HookContext) -> HookResult:
+        self.events.append("on_request")
+        if self.reject_request:
+            return HookResult.reject("blocked by policy")
+        return HookResult.proceed()
+
+    async def on_response(self, ctx: HookContext) -> HookResult:
+        self.events.append("on_response")
+        return HookResult.proceed()
+
+    async def on_error(self, ctx: HookContext) -> HookResult:
+        self.events.append("on_error")
+        return HookResult.proceed()
+
+
+class TestA2AEndpointExecution:
+    """Tests for running endpoints with runnables, input models, and hooks via A2A."""
+
+    @pytest.mark.asyncio
+    async def test_a2a_task_runs_adapter_and_input_model(self, monkeypatch):
+        """An endpoint with runnable= and input_model= runs through POST /a2a/tasks."""
+        store = InMemoryTaskStore()
+        monkeypatch.setattr(a2a, "_task_store", store)
+        monkeypatch.setattr(decorators, "_endpoints", {})
+        adapter = _FakeAdapter()
+        hook = _RecordingHook()
+
+        @agent_endpoint(
+            path="/triage",
+            runnable=adapter,
+            input_model=_TicketIn,
+            output_model=_TicketOut,
+            a2a_skill="triage",
+        )
+        async def triage(ticket: _TicketIn) -> _TicketOut:
+            raise AssertionError("direct handler should not run when runnable is set")
+
+        app = App(title="Triage Agent", hooks=[hook])
+        configure_a2a(app)
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app.fastapi), base_url="http://test"
+        ) as client:
+            create_resp = await client.post(
+                "/a2a/tasks",
+                json={"skill": "triage", "input": {"text": "login broken"}},
+                headers={"Authorization": "Bearer secret-token"},
+            )
+            assert create_resp.status_code == 200
+            task_id = create_resp.json()["task_id"]
+
+            status_data = {}
+            for _ in range(50):
+                status_resp = await client.get(f"/a2a/tasks/{task_id}")
+                assert status_resp.status_code == 200
+                status_data = status_resp.json()
+                if status_data["status"] in ("completed", "failed"):
+                    break
+                await asyncio.sleep(0.01)
+
+        assert status_data["status"] == "completed"
+        assert status_data["result"]["summary"] == "adapter:login broken"
+        assert status_data["result"]["user_id"] is not None
+        assert "_secret" not in status_data["result"]
+        assert len(adapter.calls) == 1
+        received_payload, received_ctx = adapter.calls[0]
+        assert isinstance(received_payload, _TicketIn)
+        assert received_ctx.run.endpoint == "/triage"
+        assert isinstance(received_ctx.user, UserInfo)
+        assert hook.events == ["on_request", "on_response"]
+
+    @pytest.mark.asyncio
+    async def test_a2a_task_runs_single_model_handler_without_ctx(self, monkeypatch):
+        """An endpoint taking one input_model argument without ctx succeeds via A2A."""
+        store = InMemoryTaskStore()
+        monkeypatch.setattr(a2a, "_task_store", store)
+        monkeypatch.setattr(decorators, "_endpoints", {})
+
+        @agent_endpoint(
+            path="/summarize",
+            input_model=_TicketIn,
+            output_model=_TicketOut,
+            a2a_skill="summarize",
+        )
+        async def summarize(ticket: _TicketIn) -> _TicketOut:
+            return _TicketOut(summary=ticket.text.upper())
+
+        app = App(title="Summary Agent")
+        configure_a2a(app)
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app.fastapi), base_url="http://test"
+        ) as client:
+            create_resp = await client.post(
+                "/a2a/tasks",
+                json={"skill": "summarize", "input": {"text": "hello"}},
+            )
+            assert create_resp.status_code == 200
+            task_id = create_resp.json()["task_id"]
+
+            status_data = {}
+            for _ in range(50):
+                status_resp = await client.get(f"/a2a/tasks/{task_id}")
+                status_data = status_resp.json()
+                if status_data["status"] in ("completed", "failed"):
+                    break
+                await asyncio.sleep(0.01)
+
+        assert status_data["status"] == "completed"
+        assert status_data["result"] == {"summary": "HELLO", "user_id": None}
+
+    @pytest.mark.asyncio
+    async def test_a2a_task_invalid_input_returns_400(self, monkeypatch):
+        """Invalid input against input_model returns 400 and does not enqueue a task."""
+        store = InMemoryTaskStore()
+        monkeypatch.setattr(a2a, "_task_store", store)
+        monkeypatch.setattr(decorators, "_endpoints", {})
+
+        @agent_endpoint(
+            path="/validated",
+            input_model=_TicketIn,
+            a2a_skill="validated",
+        )
+        async def validated(ticket: _TicketIn) -> dict:
+            return {"ok": True}
+
+        app = App(title="Validation Agent")
+        configure_a2a(app)
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app.fastapi), base_url="http://test"
+        ) as client:
+            missing_field = await client.post(
+                "/a2a/tasks",
+                json={"skill": "validated", "input": {}},
+            )
+            blank_field = await client.post(
+                "/a2a/tasks",
+                json={"skill": "validated", "input": {"text": "   "}},
+            )
+
+        assert missing_field.status_code == 400
+        assert "details" in missing_field.json()
+        assert blank_field.status_code == 400
+        assert await store.list_by_skill("validated") == []
+
+    @pytest.mark.asyncio
+    async def test_a2a_task_hook_rejection_fails_task(self, monkeypatch):
+        """A rejecting on_request hook stops execution and marks the A2A task failed."""
+        store = InMemoryTaskStore()
+        monkeypatch.setattr(a2a, "_task_store", store)
+        monkeypatch.setattr(decorators, "_endpoints", {})
+        ran = False
+
+        @agent_endpoint(
+            path="/guarded",
+            input_model=_TicketIn,
+            a2a_skill="guarded",
+        )
+        async def guarded(ticket: _TicketIn) -> dict:
+            nonlocal ran
+            ran = True
+            return {"ok": True}
+
+        app = App(title="Guarded Agent", hooks=[_RecordingHook(reject_request=True)])
+        configure_a2a(app)
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app.fastapi), base_url="http://test"
+        ) as client:
+            create_resp = await client.post(
+                "/a2a/tasks",
+                json={"skill": "guarded", "input": {"text": "hello"}},
+            )
+            assert create_resp.status_code == 200
+            task_id = create_resp.json()["task_id"]
+
+            status_data = {}
+            for _ in range(50):
+                status_resp = await client.get(f"/a2a/tasks/{task_id}")
+                status_data = status_resp.json()
+                if status_data["status"] in ("completed", "failed"):
+                    break
+                await asyncio.sleep(0.01)
+
+        assert ran is False
+        assert status_data["status"] == "failed"
+        assert "blocked by policy" in status_data["error"]
 
 
 class TestA2AProtocolVersion:

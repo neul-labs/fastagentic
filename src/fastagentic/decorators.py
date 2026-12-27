@@ -365,6 +365,12 @@ def agent_endpoint(
             scopes=scopes or [],
         )
 
+        try:
+            fn._fastagentic_endpoint = definition  # type: ignore[attr-defined]
+            fn._fastagentic_runnable = runnable  # type: ignore[attr-defined]
+        except AttributeError:
+            pass
+
         _endpoints[path] = (definition, fn)
 
         @functools.wraps(fn)

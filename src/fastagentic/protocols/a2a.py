@@ -6,6 +6,7 @@ Implements the A2A v0.3 specification for agent interoperability.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -14,11 +15,14 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 from fastagentic.decorators import get_endpoints
+from fastagentic.hooks.dispatch import HookRejectedError
 
 if TYPE_CHECKING:
     from fastagentic.app import App
+    from fastagentic.context import UserInfo
 
 # A2A Protocol Version
 A2A_VERSION = "0.3"
@@ -203,22 +207,36 @@ def configure_a2a(
 
             # Find the endpoint for this skill
             endpoints = get_endpoints()
+            target_path = None
             target_endpoint = None
-            target_func = None
 
-            for _path, (defn, func) in endpoints.items():
+            for path, (defn, _func) in endpoints.items():
                 if defn.a2a_skill == skill_name:
+                    target_path = path
                     target_endpoint = defn
-                    target_func = func
                     break
 
-            if not target_endpoint:
+            if not target_endpoint or target_path is None:
                 return JSONResponse(
                     status_code=404,
                     content={
                         "error": f"Skill '{skill_name}' not found",
                     },
                 )
+
+            if target_endpoint.input_model is not None:
+                try:
+                    target_endpoint.input_model.model_validate(task_input)
+                except ValidationError as exc:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "error": "Invalid input",
+                            "details": json.loads(exc.json()),
+                        },
+                    )
+
+            user = app._extract_user_from_request(request)
 
             # Create async task
             task_id = str(uuid.uuid4())
@@ -231,7 +249,9 @@ def configure_a2a(
             await _task_store.create(task)
 
             # Start task execution in background (tracked for cleanup)
-            bg_task = asyncio.create_task(_execute_task(task_id, target_func, task_input))
+            bg_task = asyncio.create_task(
+                _execute_task(task_id, app, target_path, task_input, user=user)
+            )
             _background_tasks.add(bg_task)
             bg_task.add_done_callback(_background_tasks.discard)
 
@@ -329,8 +349,11 @@ def configure_a2a(
 
 async def _execute_task(
     task_id: str,
-    func: Any,
+    app: App,
+    path: str,
     input: dict[str, Any],
+    *,
+    user: UserInfo | None = None,
 ) -> None:
     """Execute an A2A task in the background."""
     task = await _task_store.get(task_id)
@@ -342,23 +365,24 @@ async def _execute_task(
     await _task_store.update(task)
 
     try:
-        # Call the endpoint function
-        if asyncio.iscoroutinefunction(func):
-            result = await func(**input)
-        else:
-            result = func(**input)
+        result = await app.run_endpoint(path, input, user=user)
 
-        # Sanitize result to avoid leaking internal details
+        # Normalize Pydantic models and sanitize internal fields
+        if hasattr(result, "model_dump"):
+            result = result.model_dump(mode="json")
         if isinstance(result, dict):
             result = {k: v for k, v in result.items() if not k.startswith("_")}
         task.result = result
         task.status = TaskStatus.COMPLETED
+    except HookRejectedError as e:
+        task.error = f"Rejected by hook ({e.event}): {e.reason}"
+        task.status = TaskStatus.FAILED
     except asyncio.CancelledError:
         task.status = TaskStatus.CANCELLED
         task.cancelled = True
         task.updated_at = datetime.now(timezone.utc)
         return
-    except Exception as e:
+    except Exception:
         task.error = "Internal error"
         task.status = TaskStatus.FAILED
     finally:
