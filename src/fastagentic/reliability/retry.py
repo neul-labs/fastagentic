@@ -95,23 +95,46 @@ class RetryPolicy:
         Returns:
             True if the error should be retried
         """
+        import re
+
         error_str = str(error).lower()
-        error_type = type(error).__name__.lower()
+        error_type = type(error).__name__.lower().replace("_", "")
+        status_code = getattr(error, "status_code", None)
+        if status_code is None:
+            status_code = getattr(error, "status", None)
+        if status_code is None:
+            response = getattr(error, "response", None)
+            status_code = getattr(response, "status_code", None)
 
-        for condition in self.retry_on:
-            condition_lower = condition.lower()
-            if condition_lower in error_str or condition_lower in error_type:
+        conditions = {c.lower() for c in self.retry_on}
+        className = error_type
+        for condition in conditions:
+            if condition.replace("_", "") in className:
                 return True
 
-            # Check for common HTTP status codes
-            if condition == "rate_limit" and ("429" in error_str or "rate" in error_str):
+        if status_code == 429 and "rate_limit" in conditions:
+            return True
+        if status_code in (500, 502, 503, 504) and "server_error" in conditions:
+            return True
+        if isinstance(error, (asyncio.TimeoutError, TimeoutError)) or (
+            type(error).__name__.endswith("TimeoutException")
+        ):
+            if "timeout" in conditions:
                 return True
-            if condition == "timeout" and ("timeout" in error_str or "timed out" in error_str):
+
+        for condition in conditions:
+            if re.search(rf"\b{re.escape(condition)}\b", error_str):
                 return True
-            if condition == "server_error" and any(
-                code in error_str for code in ["500", "502", "503", "504"]
-            ):
-                return True
+        if "rate_limit" in conditions and (
+            re.search(r"\b429\b", error_str) or "rate limit" in error_str
+        ):
+            return True
+        if "timeout" in conditions and ("timed out" in error_str or "timeout" in error_type):
+            return True
+        if "server_error" in conditions and any(
+            re.search(rf"\b{code}\b", error_str) for code in (500, 502, 503, 504)
+        ):
+            return True
 
         return False
 

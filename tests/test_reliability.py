@@ -385,3 +385,27 @@ class TestRateLimit:
         # Should be able to make requests again
         result = await limiter.check_request()
         assert result is True
+
+
+def test_should_retry_uses_status_codes_not_substrings():
+    import asyncio
+
+    from fastagentic.reliability.retry import RetryPolicy
+
+    policy = RetryPolicy(retry_on=["rate_limit", "server_error", "timeout"])
+    assert not policy.should_retry(ValueError("generate accurate text"))
+    assert not policy.should_retry(ValueError("took 1500 ms"))
+
+    class StatusError(Exception):
+        status_code = 429
+
+    assert policy.should_retry(StatusError())
+    assert policy.should_retry(asyncio.TimeoutError())
+
+    class Resp:
+        status_code = 503
+
+    class HTTPError(Exception):
+        response = Resp()
+
+    assert policy.should_retry(HTTPError())

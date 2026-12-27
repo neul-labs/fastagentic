@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CheckpointManager` continues the sequence after checkpoints already stored for a run.
 
 ### Fixed
+- RetryPolicy uses status codes, exception types and whole-word message matching instead of substring matches.
 
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 
