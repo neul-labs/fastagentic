@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Token and tool streaming on the CrewAI events bus.
 - S3 checkpoint deletion now removes only the targeted checkpoint.
 - MCP setup commands and docs.
+- Redis durable stores now accept TLS (`rediss://`) and Unix socket (`unix://`) URLs. Unsupported URL schemes produce a warning (#44).
 - Helm runtime chart rendering and health probes.
 - Export `VariableType` from `fastagentic.prompts` and `InMemoryWorkerRegistry` from `fastagentic.cluster`, and correct related documentation imports.
 
