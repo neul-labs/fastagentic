@@ -82,16 +82,16 @@ By implementing both protocols, FastAgentic provides:
 ```python
 from fastagentic import App
 from fastagentic.adapters.pydanticai import PydanticAIAdapter
-from fastagentic.protocols import enable_a2a, enable_mcp
+from fastagentic.protocols import configure_a2a, configure_mcp
 
 app = App(
     title="Support Triage",
     version="1.0.0",
 )
 
-# Enable both protocols
-enable_mcp(app)      # /mcp/schema, /mcp/tools, stdio transport
-enable_a2a(app)      # /.well-known/agent.json, /a2a/tasks
+# Configure both protocols (App already registers /mcp/schema and the agent card)
+configure_mcp(app)   # /mcp/schema, /mcp/tools, stdio transport
+configure_a2a(app)   # agent card, /a2a/tasks
 
 # Register an agent - automatically exposed via both protocols
 @app.agent_endpoint(
