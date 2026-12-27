@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -436,7 +437,7 @@ async def run(
     run_method = getattr(agent, "run", None)
     if run_method is not None and callable(run_method):
         result = await run_method(input, tracker)
-    elif asyncio.iscoroutinefunction(agent):
+    elif inspect.iscoroutinefunction(agent):
         result = await agent(input, tracker)
     else:
         # Try calling it anyway
@@ -616,7 +617,7 @@ async def run_opaque(
     start_time = time.time()
     try:
         # Handle both sync and async callables
-        if asyncio.iscoroutinefunction(agent):
+        if inspect.iscoroutinefunction(agent):
             result = await agent(*args, **kwargs)
         else:
             # Run sync function in thread pool
