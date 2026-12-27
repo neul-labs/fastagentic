@@ -93,7 +93,7 @@ class MCPStdioTransport:
 
     async def _read_message(self) -> MCPMessage | None:
         """Read a JSON-RPC message from stdin."""
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         try:
             # Read line from stdin (blocking, run in executor)
@@ -118,7 +118,7 @@ class MCPStdioTransport:
 
     async def _send_message(self, message: MCPMessage) -> None:
         """Send a JSON-RPC message to stdout."""
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         line = json.dumps(message.to_dict()) + "\n"
         await loop.run_in_executor(None, lambda: sys.stdout.write(line))
         await loop.run_in_executor(None, sys.stdout.flush)
