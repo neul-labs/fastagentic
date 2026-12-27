@@ -193,10 +193,10 @@ Rate your readiness (0-3 per category):
 
 - [ ] **Model fallbacks** — Switch models when primary fails
   ```python
-  from fastagentic.integrations.portkey import PortkeyGateway
+  from fastagentic.integrations.portkey import PortkeyIntegration
 
   app = App(
-      llm_gateway=PortkeyGateway(
+      integrations=[PortkeyIntegration(
           config={
               "strategy": {"mode": "fallback"},
               "targets": [
@@ -204,7 +204,7 @@ Rate your readiness (0-3 per category):
                   {"virtual_key": "anthropic"},
               ],
           },
-      ),
+      )],
   )
   ```
 

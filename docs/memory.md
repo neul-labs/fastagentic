@@ -39,10 +39,10 @@ Persists user context across sessions:
 
 ```python
 from fastagentic import App
-from fastagentic.integrations.mem0 import Mem0Provider
+from fastagentic.integrations.mem0 import Mem0Integration
 
 app = App(
-    memory=Mem0Provider(api_key="..."),
+    memory=Mem0Integration(api_key="...").as_memory_provider(),
 )
 ```
 
@@ -212,14 +212,14 @@ memory = PostgresProvider(
 
 ## Integrated Providers
 
-### Mem0Provider
+### Mem0Integration
 
 Specialized AI memory with automatic extraction:
 
 ```python
-from fastagentic.integrations.mem0 import Mem0Provider
+from fastagentic.integrations.mem0 import Mem0Integration
 
-memory = Mem0Provider(
+memory = Mem0Integration(
     api_key="...",
     # Optional: self-hosted config
     config={
@@ -275,7 +275,7 @@ from fastagentic.memory import inject_memory
     path="/chat",
     runnable=...,
     memory=inject_memory(
-        provider=Mem0Provider(...),
+        provider=Mem0Integration(...),
         strategy="relevant",
         max_memories=10,
     ),
@@ -381,7 +381,7 @@ from fastagentic.memory import RedisSessionMemory
 
 app = App(
     # Long-term memory
-    memory=Mem0Provider(...),
+    memory=Mem0Integration(...).as_memory_provider(),
 
     # Session memory (separate)
     session_memory=RedisSessionMemory(
@@ -478,7 +478,7 @@ async def delete_user_data(user_id: str, ctx: AppContext):
 from fastagentic.memory import EncryptedProvider
 
 memory = EncryptedProvider(
-    provider=Mem0Provider(...),
+    provider=Mem0Integration(...),
     encryption_key=os.getenv("MEMORY_ENCRYPTION_KEY"),
 )
 ```
@@ -506,9 +506,9 @@ fastagentic_memory_bytes{provider="redis"} 1048576
 |----------|---------------------|
 | Simple session state | `RedisProvider` |
 | Conversation history | `ZepProvider` |
-| Long-term personalization | `Mem0Provider` |
+| Long-term personalization | `Mem0Integration` |
 | Enterprise/compliance | `PostgresProvider` |
-| Semantic search required | `Mem0Provider`, `ZepProvider` |
+| Semantic search required | `Mem0Integration`, `ZepProvider` |
 | Self-hosted requirement | Any (all support self-host) |
 
 ---

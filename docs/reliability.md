@@ -541,12 +541,12 @@ FastAgentic's built-in patterns are intentionally simple. Use external tools whe
 
 ```python
 from fastagentic import App
-from fastagentic.integrations.portkey import PortkeyGateway
+from fastagentic.integrations.portkey import PortkeyIntegration
 
 app = App(
     title="My Agent",
     # Use Portkey for advanced LLM routing
-    llm_gateway=PortkeyGateway(
+    integrations=[PortkeyIntegration(
         api_key="...",
         # Portkey handles: retries, fallbacks, caching, load balancing
         config={
@@ -554,7 +554,7 @@ app = App(
             "cache": {"mode": "semantic", "max_age": 3600},
             "loadbalance": {"strategy": "round-robin"},
         },
-    ),
+    )],
 )
 ```
 

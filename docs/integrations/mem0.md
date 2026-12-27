@@ -1,6 +1,6 @@
 # Mem0 Integration
 
-[Mem0](https://mem0.ai) provides persistent memory for AI agents, enabling personalization across sessions. FastAgentic integrates via the `Mem0Provider`.
+[Mem0](https://mem0.ai) provides persistent memory for AI agents, enabling personalization across sessions. FastAgentic integrates via the `Mem0Integration`.
 
 ## Installation
 
@@ -12,11 +12,11 @@ pip install fastagentic[mem0]
 
 ```python
 from fastagentic import App
-from fastagentic.integrations.mem0 import Mem0Provider
+from fastagentic.integrations.mem0 import Mem0Integration
 
 app = App(
     title="My Agent",
-    memory=Mem0Provider(api_key="..."),
+    memory=Mem0Integration(api_key="...").as_memory_provider(),
 )
 ```
 
@@ -29,7 +29,7 @@ export MEM0_API_KEY="..."
 ```
 
 ```python
-app = App(memory=Mem0Provider())  # Auto-reads from env
+app = App(memory=Mem0Integration().as_memory_provider())  # Auto-reads from env
 ```
 
 ### Options
@@ -48,7 +48,7 @@ FastAgentic's memory abstraction:
 ```python
 from fastagentic.memory import MemoryProvider
 
-class Mem0Provider(MemoryProvider):
+class Mem0Integration(MemoryProvider):
     async def add(self, user_id: str, messages: list[dict], metadata: dict = None) -> str:
         """Add memories from conversation."""
         ...
@@ -178,11 +178,11 @@ memories = await ctx.memory.search(
 ## Session vs Long-Term Memory
 
 ```python
-from fastagentic.memory import Mem0Provider, RedisProvider
+from fastagentic.memory import Mem0Integration, RedisProvider
 
 app = App(
     # Long-term memory (Mem0)
-    memory=Mem0Provider(api_key="..."),
+    memory=Mem0Integration(api_key="...").as_memory_provider(),
 
     # Session memory (Redis) - cleared after session
     session_memory=RedisProvider(
@@ -215,7 +215,7 @@ memory_config = {
 }
 
 app = App(
-    memory=Mem0Provider(config=memory_config),
+    memory=Mem0Integration(config=memory_config).as_memory_provider(),
 )
 ```
 
@@ -238,7 +238,7 @@ memories = await ctx.memory.search(
 ```python
 from fastagentic import App
 
-app = App(memory=Mem0Provider(...))
+app = App(memory=Mem0Integration(...).as_memory_provider())
 
 # Delete all memories for user
 @app.post("/users/{user_id}/forget")
@@ -252,7 +252,7 @@ async def forget_user(user_id: str, ctx: AppContext):
 ### Memory Encryption
 
 ```python
-Mem0Provider(
+Mem0Integration(
     api_key="...",
     encryption_key="...",  # Encrypt at rest
 )
