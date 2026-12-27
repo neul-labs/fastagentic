@@ -128,7 +128,7 @@ my-agent/
 **app.py** - FastAgentic application:
 ```python
 from fastagentic import App
-from fastagentic.protocols import enable_mcp, enable_a2a
+from fastagentic.protocols import configure_mcp, configure_a2a
 from agents.main import agent
 from fastagentic.adapters.{framework} import {Framework}Adapter
 
@@ -138,8 +138,8 @@ app = App(
     durable_store=os.getenv("DURABLE_STORE", "redis://localhost:6379"),
 )
 
-enable_mcp(app)
-enable_a2a(app)
+configure_mcp(app)
+configure_a2a(app)
 
 @app.agent_endpoint(
     path="/run",

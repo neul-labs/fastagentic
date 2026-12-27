@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CheckpointManager` continues the sequence after checkpoints already stored for a run.
 
 ### Fixed
+- Protocol docs use `configure_mcp`/`configure_a2a` instead of the nonexistent `enable_*` helpers.
 
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 

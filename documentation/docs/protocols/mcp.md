@@ -33,7 +33,6 @@ configure_mcp(
     http_enabled=True,            # Enable HTTP transport
 
     # November 2025 features
-    tasks_enabled=True,           # Enable MCP Tasks
     extensions_enabled=True,      # Enable Extensions framework
     parallel_tools=True,          # Enable parallel tool execution
 
