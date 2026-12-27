@@ -74,6 +74,10 @@ jobs:
       - name: Run ruff format check
         run: uv run ruff format --check src/
 
+      - name: Check fastagentic imports in the docs
+        continue-on-error: true
+        run: uv run python scripts/check_doc_imports.py
+
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest
