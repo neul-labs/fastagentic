@@ -14,6 +14,7 @@ from fastagentic.reliability import (
     RetryExhausted,
     RetryPolicy,
     Timeout,
+    with_retry,
     TimeoutExceeded,
 )
 
@@ -89,6 +90,29 @@ class TestRetryPolicy:
             await policy.execute(fail_with_other_error)
 
         assert call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_non_retryable_error_on_last_attempt_propagates(self):
+        """A non-retryable error is re-raised even when max_attempts is reached."""
+
+        async def fail():
+            raise ValueError("bad input")
+
+        policy = RetryPolicy(max_attempts=1, retry_on=["rate_limit"])
+
+        with pytest.raises(ValueError):
+            await policy.execute(fail)
+
+    def test_with_retry_preserves_function_metadata(self):
+        """with_retry keeps the wrapped function's name and docstring."""
+
+        @with_retry(max_attempts=2)
+        async def sample():
+            """docstring"""
+            return 1
+
+        assert sample.__name__ == "sample"
+        assert sample.__doc__ == "docstring"
 
     def test_get_delay_exponential(self):
         """Test exponential backoff calculation."""
