@@ -277,8 +277,12 @@ class LangGraphAdapter(BaseAdapter):
         event_type = event.get("event", "")
         data = event.get("data", {})
         name = event.get("name", "")
+        metadata = event.get("metadata", {}) or {}
+        node = metadata.get("langgraph_node")
 
         if event_type == "on_chain_start":
+            if node != name:
+                return None
             return StreamEvent(
                 type=StreamEventType.NODE_START,
                 data={"name": name},
@@ -286,6 +290,8 @@ class LangGraphAdapter(BaseAdapter):
             )
 
         elif event_type == "on_chain_end":
+            if node != name:
+                return None
             return StreamEvent(
                 type=StreamEventType.NODE_END,
                 data={"name": name, "output": data.get("output")},
@@ -299,21 +305,21 @@ class LangGraphAdapter(BaseAdapter):
                 if content:
                     return StreamEvent(
                         type=StreamEventType.TOKEN,
-                        data={"content": content},
+                        data={"content": content, "node": node},
                         run_id=run_id,
                     )
 
         elif event_type == "on_tool_start":
             return StreamEvent(
                 type=StreamEventType.TOOL_CALL,
-                data={"name": name, "input": data.get("input")},
+                data={"name": name, "input": data.get("input"), "node": node},
                 run_id=run_id,
             )
 
         elif event_type == "on_tool_end":
             return StreamEvent(
                 type=StreamEventType.TOOL_RESULT,
-                data={"name": name, "output": data.get("output")},
+                data={"name": name, "output": data.get("output"), "node": node},
                 run_id=run_id,
             )
 
