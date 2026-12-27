@@ -349,11 +349,21 @@ async def test_unapplicable_modify_in_langchain_adapter_fails_closed():
 
 
 def test_undispatched_hook_warns_at_registration():
-    class RetryHook(Hook):
-        async def on_retry(self, ctx: HookContext) -> HookResult:
+    class MemoryHook(Hook):
+        async def on_memory_add(self, ctx: HookContext) -> HookResult:
             return HookResult.reject("no")
 
-    with pytest.warns(RuntimeWarning, match="on_retry"):
+    with pytest.warns(RuntimeWarning, match="on_memory_add"):
+        App(hooks=[MemoryHook()])
+
+
+def test_on_retry_hook_does_not_warn():
+    class RetryHook(Hook):
+        async def on_retry(self, ctx: HookContext) -> HookResult:
+            return HookResult.proceed()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
         App(hooks=[RetryHook()])
 
 
