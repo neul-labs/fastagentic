@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Protocol
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -264,6 +267,7 @@ class CostTracker:
         """
         self._store = store or InMemoryCostStore()
         self._pricing = {**DEFAULT_PRICING}
+        self._warned_models: set[str] = set()
         if pricing:
             self._pricing.update({p.model: p for p in pricing.values()})
 
@@ -288,11 +292,22 @@ class CostTracker:
         if model in self._pricing:
             return self._pricing[model]
 
-        # Versioned ids such as "gpt-4o-mini-2024-07-18": use the longest known
-        # name the model starts with, so "gpt-4o-mini" wins over "gpt-4o".
-        matches = [name for name in self._pricing if model.startswith(name)]
-        if matches:
-            return self._pricing[max(matches, key=len)]
+        # Provider-prefixed ids such as "openai/gpt-4o" or "openai:gpt-4o".
+        bare = model
+        for separator in ("/", ":"):
+            if separator in model:
+                candidate = model.split(separator, 1)[1]
+                if candidate in self._pricing:
+                    return self._pricing[candidate]
+                bare = candidate
+                break
+
+        for name in (model, bare):
+            # Versioned ids such as "gpt-4o-mini-2024-07-18": use the longest known
+            # name the model starts with, so "gpt-4o-mini" wins over "gpt-4o".
+            matches = [known for known in self._pricing if name.startswith(known)]
+            if matches:
+                return self._pricing[max(matches, key=len)]
 
         return None
 
@@ -316,6 +331,9 @@ class CostTracker:
         """
         pricing = self.get_pricing(model)
         if pricing is None:
+            if model not in self._warned_models:
+                self._warned_models.add(model)
+                logger.warning("No pricing found for model %s; recording zero cost", model)
             return 0.0
         return pricing.calculate_cost(input_tokens, output_tokens, cached_tokens)
 
