@@ -57,6 +57,10 @@ class LangChainAdapter(BaseAdapter):
                         "events" for all events
             checkpoint_events: Events that trigger checkpoints (e.g., ["on_chain_end", "on_tool_end"])
         """
+        if stream_mode not in ("values", "events"):
+            raise ValueError(
+                f"Unsupported stream_mode {stream_mode!r}; expected 'values' or 'events'"
+            )
         self.runnable = runnable
         self.stream_mode = stream_mode
         self.checkpoint_events = checkpoint_events or ["on_chain_end", "on_tool_end"]

@@ -56,6 +56,10 @@ class LangGraphAdapter(BaseAdapter):
             checkpoint_nodes: Nodes after which to create checkpoints (None = all)
             stream_mode: Streaming mode - "values", "updates", or "debug"
         """
+        if stream_mode not in ("values", "updates", "debug"):
+            raise ValueError(
+                f"Unsupported stream_mode {stream_mode!r}; expected one of 'values', 'updates', 'debug'"
+            )
         self.graph = graph
         self.checkpoint_nodes = checkpoint_nodes
         self.stream_mode = stream_mode
