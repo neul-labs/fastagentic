@@ -39,3 +39,10 @@ def test_new_valid_template_still_works(tmp_path: Path, template: str) -> None:
     assert (project_dir / "app.py").exists()
     pyproject = (project_dir / "pyproject.toml").read_text(encoding="utf-8")
     assert f"fastagentic[{template}]" in pyproject
+    smoke = project_dir / "tests" / "test_app.py"
+    assert smoke.exists()
+    smoke_text = smoke.read_text(encoding="utf-8")
+    assert "/health" in smoke_text
+    assert "/mcp/schema" in smoke_text
+    for unused in ("models", "endpoints", "config"):
+        assert not (project_dir / unused).exists()

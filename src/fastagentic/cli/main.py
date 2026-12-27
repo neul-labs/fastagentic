@@ -227,10 +227,7 @@ def new(
 
     # Create directory structure
     project_dir.mkdir(parents=True)
-    (project_dir / "models").mkdir()
-    (project_dir / "endpoints").mkdir()
     (project_dir / "tests").mkdir()
-    (project_dir / "config").mkdir()
 
     # Create basic files
     _create_project_files(project_dir, name, template)
@@ -259,6 +256,8 @@ def _create_project_files(project_dir: Path, name: str, template: str) -> None:
     if "agent" in template_content:
         files["agent.py"] = template_content["agent"]
 
+    files["tests/test_app.py"] = _smoke_test_content()
+
     for filename, content in files.items():
         file_path = project_dir / filename
         try:
@@ -266,6 +265,30 @@ def _create_project_files(project_dir: Path, name: str, template: str) -> None:
         except OSError as exc:
             console.print(f"[red]Error writing {file_path}: {exc}[/red]")
             raise typer.Exit(1)
+
+
+def _smoke_test_content() -> str:
+    """Return the runnable smoke test written into new projects."""
+    return '''"""Smoke tests for the generated FastAgentic app."""
+
+from fastapi.testclient import TestClient
+
+from app import app
+
+client = TestClient(app.fastapi)
+
+
+def test_health():
+    response = client.get("/health")
+    assert response.status_code == 200
+
+
+def test_mcp_schema_lists_resource():
+    response = client.get("/mcp/schema")
+    assert response.status_code == 200
+    data = response.json()
+    assert "info" in [r["name"] for r in data["resources"]]
+'''
 
 
 def _get_template_content(name: str, template: str) -> dict[str, str]:
