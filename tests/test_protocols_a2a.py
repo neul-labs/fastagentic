@@ -1,10 +1,14 @@
 """Tests for A2A protocol."""
 
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
-from fastagentic import App
+from fastagentic import App, decorators
 from fastagentic.decorators import agent_endpoint
+from fastagentic.protocols import a2a
 from fastagentic.protocols.a2a import (
     A2A_VERSION,
     A2ATask,
@@ -303,6 +307,81 @@ class TestA2AWithEndpoints:
         assert response.status_code == 404
         data = response.json()
         assert "not found" in data["error"].lower()
+
+
+@pytest.mark.parametrize("cancel_behavior", ["propagate", "return", "raise"])
+async def test_cancel_running_task_keeps_cancelled_status(monkeypatch, cancel_behavior):
+    store = InMemoryTaskStore()
+    monkeypatch.setattr(a2a, "_task_store", store)
+    monkeypatch.setattr(decorators, "_endpoints", {})
+    started = asyncio.Event()
+    release = asyncio.Event()
+    cancellation_received = asyncio.Event()
+    runner = None
+
+    @agent_endpoint(path="/cancel-test", a2a_skill="cancel-test")
+    async def handler() -> dict:
+        nonlocal runner
+        runner = asyncio.current_task()
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancellation_received.set()
+            if cancel_behavior == "propagate":
+                raise
+            if cancel_behavior == "raise":
+                raise RuntimeError("handler cleanup failed") from None
+        return {"result": "must not be published"}
+
+    app = App(title="Cancellation Test")
+    configure_a2a(app)
+    async with AsyncClient(
+        transport=ASGITransport(app=app.fastapi), base_url="http://test"
+    ) as client:
+        try:
+            response = await client.post("/a2a/tasks", json={"skill": "cancel-test"})
+            assert response.status_code == 200
+            task_id = response.json()["task_id"]
+            await asyncio.wait_for(started.wait(), timeout=2)
+            assert runner is not None
+
+            cancelled = await client.delete(f"/a2a/tasks/{task_id}")
+            assert cancelled.status_code == 200
+            assert cancelled.json()["status"] == "cancelled"
+
+            # Let the old implementation finish, or let a cancellation-aware handler settle.
+            release.set()
+            await asyncio.wait_for(runner, timeout=2)
+            status = await client.get(f"/a2a/tasks/{task_id}")
+            assert status.status_code == 200
+            assert status.json()["status"] == "cancelled"
+            assert "result" not in status.json()
+            assert "error" not in status.json()
+            assert cancellation_received.is_set()
+        finally:
+            release.set()
+            if runner is not None and not runner.done():
+                await asyncio.wait_for(runner, timeout=2)
+
+
+async def test_cancelled_pending_task_is_not_started(monkeypatch):
+    store = InMemoryTaskStore()
+    monkeypatch.setattr(a2a, "_task_store", store)
+    task = A2ATask(task_id="pending-cancel", skill="test", input={})
+    await store.create(task)
+    assert await store.cancel(task.task_id)
+    called = False
+
+    async def handler():
+        nonlocal called
+        called = True
+        return "unexpected"
+
+    await a2a._execute_task(task.task_id, handler, {})
+    assert not called
+    assert task.status == TaskStatus.CANCELLED
+    assert task.result is None
 
 
 class TestA2AProtocolVersion:
