@@ -60,6 +60,7 @@ pydanticai = ["pydantic-ai>=0.0.30"]
 langgraph = ["langgraph>=0.2.0", "langchain-core>=0.3.0"]
 crewai = ["crewai>=0.86.0"]
 langchain = ["langchain>=0.3.0", "langchain-core>=0.3.0"]
+litellm = ["litellm>=1.60.0"]
 
 # Durability
 redis = ["redis>=5.2.0"]

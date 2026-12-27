@@ -267,6 +267,47 @@ class CostTracker:
         if pricing:
             self._pricing.update({p.model: p for p in pricing.values()})
 
+    @classmethod
+    def from_litellm(
+        cls,
+        store: CostStore | None = None,
+        pricing: dict[str, ModelPricing] | None = None,
+    ) -> CostTracker:
+        """Create a tracker seeded with LiteLLM's bundled pricing table.
+
+        Uses only the table bundled with the installed litellm package (no network access). User-supplied pricing overrides LiteLLM entries.
+        """
+        try:
+            import litellm
+        except ImportError as exc:
+            raise ImportError(
+                "litellm is required for CostTracker.from_litellm(); install it with "
+                "pip install 'fastagentic[litellm]'"
+            ) from exc
+
+        table = getattr(litellm, "model_cost", None) or {}
+        converted: dict[str, ModelPricing] = {}
+        for name, info in table.items():
+            if not isinstance(info, dict):
+                continue
+            input_cost = info.get("input_cost_per_token")
+            output_cost = info.get("output_cost_per_token")
+            if input_cost is None or output_cost is None:
+                continue
+            cached = info.get("cache_read_input_token_cost")
+            converted[name] = ModelPricing(
+                model=name,
+                input_cost_per_1k=float(input_cost) * 1000,
+                output_cost_per_1k=float(output_cost) * 1000,
+                cached_input_cost_per_1k=float(cached) * 1000 if cached is not None else None,
+            )
+
+        tracker = cls(store=store)
+        tracker._pricing.update(converted)
+        if pricing:
+            tracker._pricing.update({p.model: p for p in pricing.values()})
+        return tracker
+
     def add_pricing(self, pricing: ModelPricing) -> None:
         """Add or update model pricing.
 
