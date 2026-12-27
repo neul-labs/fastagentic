@@ -361,6 +361,23 @@ class TestRateLimit:
         result = await limiter.check_request("user2")
         assert result is True
 
+    @pytest.mark.asyncio
+    async def test_idle_buckets_are_evicted(self, monkeypatch):
+        """Empty/expired per-identifier buckets do not leak memory."""
+        limiter = RateLimit(rpm=1000, by="user", window_seconds=60)
+        clock = [1000.0]
+        monkeypatch.setattr(
+            "fastagentic.reliability.rate_limit.time.monotonic", lambda: clock[0]
+        )
+
+        for i in range(999):
+            await limiter.check_request(f"user-{i}")
+
+        clock[0] += 61
+        await limiter.check_request("user-new")
+
+        assert list(limiter._request_counts) == ["user-new"]
+
     def test_get_usage(self):
         """Test getting usage statistics."""
         limiter = RateLimit(rpm=10, tpm=1000, window_seconds=60)

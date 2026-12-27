@@ -60,6 +60,30 @@ class RateLimit:
     _request_counts: dict[str, list[float]] = field(default_factory=dict, init=False)
     _token_counts: dict[str, list[tuple[float, int]]] = field(default_factory=dict, init=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+    _calls: int = field(default=0, init=False)
+
+    SWEEP_EVERY = 1000
+
+    def _trim_all(self) -> None:
+        """Drop timestamps older than the window and remove empty keys."""
+        cutoff = time.monotonic() - self.window_seconds
+        for key in list(self._request_counts):
+            kept = [t for t in self._request_counts[key] if t > cutoff]
+            if kept:
+                self._request_counts[key] = kept
+            else:
+                del self._request_counts[key]
+        for key in list(self._token_counts):
+            kept = [(t, c) for t, c in self._token_counts[key] if t > cutoff]
+            if kept:
+                self._token_counts[key] = kept
+            else:
+                del self._token_counts[key]
+
+    def _maybe_sweep(self) -> None:
+        self._calls += 1
+        if self._calls % self.SWEEP_EVERY == 0:
+            self._trim_all()
 
     def _get_key(self, identifier: str | None = None) -> str:
         """Get the rate limit key based on scope."""
@@ -73,7 +97,7 @@ class RateLimit:
         window_seconds: int,
     ) -> list[Any]:
         """Remove entries outside the window."""
-        cutoff = time.time() - window_seconds
+        cutoff = time.monotonic() - window_seconds
         return [e for e in entries if (e[0] if isinstance(e, tuple) else e) > cutoff]
 
     async def check_request(
@@ -97,20 +121,21 @@ class RateLimit:
         key = self._get_key(identifier)
 
         async with self._lock:
-            if key not in self._request_counts:
-                self._request_counts[key] = []
-
-            # Clean old entries
-            self._request_counts[key] = self._clean_old_entries(
-                self._request_counts[key],
+            self._maybe_sweep()
+            entries = self._clean_old_entries(
+                self._request_counts.get(key, []),
                 self.window_seconds,
             )
+            if entries:
+                self._request_counts[key] = entries
+            else:
+                self._request_counts.pop(key, None)
 
             # Check limit
-            if len(self._request_counts[key]) >= self.rpm:
+            if len(entries) >= self.rpm:
                 # Calculate retry after
-                oldest = self._request_counts[key][0]
-                retry_after = oldest + self.window_seconds - time.time()
+                oldest = entries[0]
+                retry_after = oldest + self.window_seconds - time.monotonic()
 
                 raise RateLimitExceeded(
                     f"Rate limit exceeded: {self.rpm} requests per {self.window_seconds}s",
@@ -120,7 +145,7 @@ class RateLimit:
                 )
 
             # Record request
-            self._request_counts[key].append(time.time())
+            self._request_counts.setdefault(key, []).append(time.monotonic())
             return True
 
     async def check_tokens(
@@ -146,22 +171,25 @@ class RateLimit:
         key = self._get_key(identifier)
 
         async with self._lock:
-            if key not in self._token_counts:
-                self._token_counts[key] = []
-
-            # Clean old entries
-            self._token_counts[key] = [
-                (t, c) for t, c in self._token_counts[key] if t > time.time() - self.window_seconds
+            self._maybe_sweep()
+            entries = [
+                (t, c)
+                for t, c in self._token_counts.get(key, [])
+                if t > time.monotonic() - self.window_seconds
             ]
+            if entries:
+                self._token_counts[key] = entries
+            else:
+                self._token_counts.pop(key, None)
 
             # Sum current tokens
-            current_tokens = sum(c for _, c in self._token_counts[key])
+            current_tokens = sum(c for _, c in entries)
 
             if current_tokens + token_count > self.tpm:
                 # Calculate retry after
-                if self._token_counts[key]:
-                    oldest = self._token_counts[key][0][0]
-                    retry_after = oldest + self.window_seconds - time.time()
+                if entries:
+                    oldest = entries[0][0]
+                    retry_after = oldest + self.window_seconds - time.monotonic()
                 else:
                     retry_after = self.window_seconds
 
@@ -173,7 +201,7 @@ class RateLimit:
                 )
 
             # Record tokens
-            self._token_counts[key].append((time.time(), token_count))
+            self._token_counts.setdefault(key, []).append((time.monotonic(), token_count))
             return True
 
     async def record_tokens(
@@ -195,9 +223,8 @@ class RateLimit:
         key = self._get_key(identifier)
 
         async with self._lock:
-            if key not in self._token_counts:
-                self._token_counts[key] = []
-            self._token_counts[key].append((time.time(), token_count))
+            self._maybe_sweep()
+            self._token_counts.setdefault(key, []).append((time.monotonic(), token_count))
 
     def get_usage(
         self,
@@ -219,7 +246,7 @@ class RateLimit:
             self.window_seconds,
         )
         tokens = sum(
-            c for t, c in self._token_counts.get(key, []) if t > time.time() - self.window_seconds
+            c for t, c in self._token_counts.get(key, []) if t > time.monotonic() - self.window_seconds
         )
 
         return {
