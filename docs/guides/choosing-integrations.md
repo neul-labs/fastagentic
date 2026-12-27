@@ -2,6 +2,18 @@
 
 This guide helps you decide which integrations to add for your FastAgentic deployment. We'll explain **why** you need each category and **which tool** to choose.
 
+
+## Install status
+
+| Integration | Status | Module |
+|-------------|--------|--------|
+| Lakera guardrails | Available | `fastagentic.integrations.lakera` |
+| Langfuse observability | Available | `fastagentic.integrations.langfuse` |
+| Mem0 memory | Available | `fastagentic.integrations.mem0` |
+| Portkey gateway | Available | `fastagentic.integrations.portkey` |
+| Braintrust, LangSmith, Logfire | Planned | not in the package yet |
+| Zep, Guardrails, LiteLLM | Planned | not in the package yet |
+
 ---
 
 ## The Big Picture
