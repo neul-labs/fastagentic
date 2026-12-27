@@ -148,6 +148,7 @@ class App:
         self._memory = memory
         self._session_memory = session_memory
         self._durable_store: Any = None  # Will be initialized on startup
+        self._db_engine: Any = None
         self._instance_id = _instance_id or self._generate_instance_id()
         self._shutdown_event = asyncio.Event()
 
@@ -322,7 +323,9 @@ class App:
             # Check dependencies
             checks = {"app": True}
             if self.config.durable_store:
-                checks["durable_store"] = self._durable_store is not None
+                checks["durable_store"] = (
+                    self._durable_store is not None or self._db_engine is not None
+                )
             return {
                 "ready": all(checks.values()),
                 "checks": checks,
