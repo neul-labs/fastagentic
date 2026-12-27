@@ -620,7 +620,7 @@ async def run_opaque(
             result = await agent(*args, **kwargs)
         else:
             # Run sync function in thread pool
-            result = await asyncio.get_event_loop().run_in_executor(
+            result = await asyncio.get_running_loop().run_in_executor(
                 None, lambda: agent(*args, **kwargs)
             )
 
