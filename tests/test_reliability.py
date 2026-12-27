@@ -385,3 +385,21 @@ class TestRateLimit:
         # Should be able to make requests again
         result = await limiter.check_request()
         assert result is True
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_evicts_idle_buckets(monkeypatch):
+    import time as time_module
+
+    from fastagentic.reliability.rate_limit import RateLimit
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(time_module, "monotonic", lambda: clock["now"])
+
+    limiter = RateLimit(rpm=5, by="ip")
+    for i in range(1000):
+        await limiter.check_request(f"ip-{i}")
+
+    clock["now"] += 120
+    await limiter.check_request("fresh")
+    assert len(limiter._request_counts) == 1
