@@ -63,11 +63,16 @@ def reset_registries() -> None:
 def _extract_parameters_from_signature(func: Callable[..., Any]) -> dict[str, Any]:
     """Extract JSON Schema parameters from function signature."""
     sig = inspect.signature(func)
-    hints = {}
+    hints: dict[str, Any] = {}
     try:
-        hints = func.__annotations__
-    except AttributeError:
-        pass
+        from typing import get_type_hints
+
+        hints = get_type_hints(func, include_extras=True)
+    except Exception:
+        try:
+            hints = func.__annotations__
+        except AttributeError:
+            pass
 
     properties: dict[str, Any] = {}
     required: list[str] = []
