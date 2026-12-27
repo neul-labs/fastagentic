@@ -120,8 +120,8 @@ class InMemoryTaskStore:
 # Global task store
 _task_store = InMemoryTaskStore()
 
-# Track background tasks for cleanup on shutdown
-_background_tasks: set[asyncio.Task[Any]] = set()
+# Track background tasks by ID so a cancellation can reach the running coroutine.
+_background_tasks: dict[str, asyncio.Task[Any]] = {}
 
 
 def get_task_store() -> InMemoryTaskStore:
@@ -232,8 +232,8 @@ def configure_a2a(
 
             # Start task execution in background (tracked for cleanup)
             bg_task = asyncio.create_task(_execute_task(task_id, target_func, task_input))
-            _background_tasks.add(bg_task)
-            bg_task.add_done_callback(_background_tasks.discard)
+            _background_tasks[task_id] = bg_task
+            bg_task.add_done_callback(lambda _: _background_tasks.pop(task_id, None))
 
             return JSONResponse(
                 content={
@@ -289,6 +289,10 @@ def configure_a2a(
             )
 
         cancelled = await _task_store.cancel(task_id)
+        if cancelled:
+            bg_task = _background_tasks.get(task_id)
+            if bg_task is not None:
+                bg_task.cancel()
 
         return JSONResponse(
             content={
@@ -334,7 +338,7 @@ async def _execute_task(
 ) -> None:
     """Execute an A2A task in the background."""
     task = await _task_store.get(task_id)
-    if not task:
+    if not task or task.status == TaskStatus.CANCELLED:
         return
 
     # Update status to running
@@ -348,18 +352,22 @@ async def _execute_task(
         else:
             result = func(**input)
 
+        # A handler may catch CancelledError and return anyway.
+        if task.status == TaskStatus.CANCELLED:
+            return
+
         # Sanitize result to avoid leaking internal details
         if isinstance(result, dict):
             result = {k: v for k, v in result.items() if not k.startswith("_")}
         task.result = result
         task.status = TaskStatus.COMPLETED
     except asyncio.CancelledError:
-        task.status = TaskStatus.CANCELLED
-        task.cancelled = True
-        task.updated_at = datetime.now(timezone.utc)
-        return
+        await _task_store.cancel(task_id)
     except Exception as e:
-        task.error = "Internal error"
-        task.status = TaskStatus.FAILED
+        if task.status != TaskStatus.CANCELLED:
+            task.error = "Internal error"
+            task.status = TaskStatus.FAILED
     finally:
-        await _task_store.update(task)
+        # Cancellation was already recorded by the store. Do not overwrite it.
+        if task.status != TaskStatus.CANCELLED:
+            await _task_store.update(task)
