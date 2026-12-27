@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CheckpointManager` continues the sequence after checkpoints already stored for a run.
 
 ### Fixed
+- MCP prompt requests validate arguments and return 400 for missing, unexpected or non-object values.
 
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 

@@ -293,3 +293,38 @@ class TestMCPToolResultFormatting:
             del tools["model_probe"]
         assert json.loads(data["content"][0]["text"]) == {"total": 3}
         assert data["structuredContent"] == {"total": 3}
+
+
+class TestMCPPromptValidation:
+    @pytest.fixture
+    def client(self):
+        from fastagentic.decorators import prompt
+
+        @prompt(name="greet_prompt")
+        def greet_prompt(name: str) -> str:
+            return f"Hello {name}"
+
+        app = App(title="Prompt App")
+        configure_mcp(app, path_prefix="/mcp")
+        return TestClient(app.fastapi)
+
+    def test_missing_argument_is_400(self, client):
+        response = client.post("/mcp/prompts/greet_prompt", json={"arguments": {}})
+        assert response.status_code == 400
+        assert "Missing required arguments" in response.json()["error"]
+
+    def test_unexpected_argument_is_400(self, client):
+        response = client.post(
+            "/mcp/prompts/greet_prompt", json={"arguments": {"name": "a", "x": 1}}
+        )
+        assert response.status_code == 400
+        assert "Unexpected arguments" in response.json()["error"]
+
+    def test_non_object_arguments_is_400(self, client):
+        response = client.post("/mcp/prompts/greet_prompt", json={"arguments": "nope"})
+        assert response.status_code == 400
+
+    def test_happy_path_is_200(self, client):
+        response = client.post("/mcp/prompts/greet_prompt", json={"arguments": {"name": "Ada"}})
+        assert response.status_code == 200
+        assert "Hello Ada" in response.json()["messages"][0]["content"]["text"]
