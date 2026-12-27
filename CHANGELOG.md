@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LangGraphAdapter checkpoints full state in default values streaming and after invoke (#30).
+
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 
 - MCP HTTP resource reads now support synchronous handlers without returning HTTP 500 (#51).
