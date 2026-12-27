@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from fastagentic import App, resource
+from fastagentic import App, prompt, resource
 from fastagentic.protocols.mcp import MCP_VERSION, configure_mcp
 
 
@@ -188,6 +188,47 @@ class TestMCPPromptsEndpoint:
         response = client.post("/mcp/prompts/nonexistent", json={"arguments": {}})
 
         assert response.status_code == 404
+
+
+    def _client_with_prompt(self, name="mcp_prompt_validation_greet"):
+        app = App(title="Test App")
+
+        @prompt(name=name, description="greet")
+        def greet(name: str) -> str:
+            return f"hi {name}"
+
+        configure_mcp(app, path_prefix="/mcp")
+        return TestClient(app.fastapi), name
+
+    def test_get_prompt_missing_required_argument_returns_400(self):
+        """A missing required argument is a 400, not a 500."""
+        client, name = self._client_with_prompt("mcp_prompt_missing_arg")
+        response = client.post(f"/mcp/prompts/{name}", json={"arguments": {}})
+        assert response.status_code == 400
+        assert "Missing required arguments: name" in response.json()["error"]
+
+    def test_get_prompt_unexpected_argument_returns_400(self):
+        """An unknown argument is a 400."""
+        client, name = self._client_with_prompt("mcp_prompt_unexpected_arg")
+        response = client.post(
+            f"/mcp/prompts/{name}", json={"arguments": {"name": "a", "bogus": 1}}
+        )
+        assert response.status_code == 400
+        assert "Unexpected arguments: bogus" in response.json()["error"]
+
+    def test_get_prompt_non_object_arguments_returns_400(self):
+        """arguments must be a JSON object."""
+        client, name = self._client_with_prompt("mcp_prompt_non_object")
+        response = client.post(f"/mcp/prompts/{name}", json={"arguments": ["name"]})
+        assert response.status_code == 400
+        assert "must be a JSON object" in response.json()["error"]
+
+    def test_get_prompt_happy_path(self):
+        """Valid arguments return 200 and the rendered prompt."""
+        client, name = self._client_with_prompt("mcp_prompt_happy_path")
+        response = client.post(f"/mcp/prompts/{name}", json={"arguments": {"name": "Ada"}})
+        assert response.status_code == 200
+        assert response.json()["messages"][0]["content"]["text"] == "hi Ada"
 
 
 class TestMCPEndpointIntegration:
