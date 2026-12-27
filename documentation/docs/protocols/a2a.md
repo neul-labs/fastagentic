@@ -1,450 +1,83 @@
 # A2A Integration
 
-FastAgentic implements the Agent-to-Agent (A2A) Protocol [v0.3](https://a2a-protocol.org/latest/specification/), enabling agents to discover, communicate, and delegate tasks to each other—whether internal to your deployment or external services.
+FastAgentic can expose its agent endpoints over the [A2A protocol](https://a2a-protocol.org) (version 0.3) so other agents can discover its skills and delegate tasks to it.
 
-## What A2A Provides
+## What Exists Today
 
-A2A enables multi-agent collaboration:
+The A2A module (`fastagentic.protocols.a2a`) provides:
 
-| Capability | Description | FastAgentic Implementation |
-|------------|-------------|---------------------------|
-| **Agent Cards** | Capability discovery | Auto-generated from adapter metadata |
-| **Task Management** | Track delegated work | Unified with durable runs |
-| **Streaming** | Real-time updates | SSE and gRPC support |
-| **Push Notifications** | Async webhooks | Webhook registration |
-| **Security** | Auth schemes | OAuth2/OIDC aligned |
+- `configure_a2a(app, *, enabled=True, require_auth=False, protocols=None, public_url=None)` — registers the A2A routes on a FastAgentic `App`.
+- An agent card at `GET /.well-known/agent.json`, generated from the `App` and the endpoints decorated with `a2a_skill=...`.
+- Task endpoints for creating, polling and cancelling tasks (`/a2a/tasks`), plus `/a2a/agents` and `/a2a/ping`.
+- In-memory task storage (`InMemoryTaskStore`) and the `A2ATask` / `TaskStatus` models.
 
-## Agent Registry
+## Setup
 
-FastAgentic provides an internal Agent Registry for agent discovery and delegation:
+Mark an endpoint as an A2A skill with `a2a_skill` and enable A2A on the app:
 
 ```python
-from fastagentic import App
-from fastagentic.protocols.a2a import configure_a2a, AgentRegistry
+from fastagentic import App, agent_endpoint
+from fastagentic.protocols.a2a import configure_a2a
 
-app = App(title="Multi-Agent Platform", version="1.0.0")
+app = App(title="My Agent")
 
-# Configure A2A with internal registry
-registry = AgentRegistry()
-configure_a2a(app, registry=registry)
+@agent_endpoint(name="add", a2a_skill="add-numbers")
+async def add_numbers(a: int, b: int) -> dict:
+    return {"sum": a + b}
 
-# Agents are auto-registered when deployed
-@app.agent_endpoint(
-    path="/triage",
-    runnable=PydanticAIAdapter(triage_agent),
-    a2a_skill="support-triage",
-)
-async def triage(ticket: TicketIn) -> TicketOut:
-    ...
-
-@app.agent_endpoint(
-    path="/research",
-    runnable=LangGraphAdapter(research_graph),
-    a2a_skill="deep-research",
-)
-async def research(query: ResearchQuery) -> ResearchResult:
-    ...
+app.register(add_numbers)
+configure_a2a(app, enabled=True, require_auth=False)
 ```
 
-### Registry Architecture
+When `require_auth=True`, every `/a2a/tasks` request must send `Authorization: Bearer <token>`; the route only checks that the header is present.
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Agent Registry                        │
-│                                                          │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐     │
-│  │support-triage│  │deep-research│  │code-review │     │
-│  │  (internal)  │  │  (internal) │  │ (external) │     │
-│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘     │
-│         │                │                │             │
-│         └────────────────┼────────────────┘             │
-│                          ▼                              │
-│              ┌─────────────────────┐                    │
-│              │  A2A Task Router    │                    │
-│              └─────────────────────┘                    │
-└─────────────────────────────────────────────────────────┘
-```
+## Endpoints
 
-### Discovering Agents
-
-```python
-from fastagentic.protocols.a2a import AgentRegistry
-
-registry = app.state.a2a_registry
-
-# List all registered agents
-agents = await registry.list_agents()
-# [
-#   {"skill": "support-triage", "internal": True, ...},
-#   {"skill": "deep-research", "internal": True, ...},
-#   {"skill": "code-review", "internal": False, "url": "https://..."},
-# ]
-
-# Find agent by skill
-agent = await registry.find_agent("support-triage")
-
-# Find agents by capability
-researchers = await registry.find_agents_by_capability("research")
-```
-
-### Registering External Agents
-
-```python
-from fastagentic.protocols.a2a import ExternalAgent
-
-# Register external A2A agent
-registry.register_external(
-    ExternalAgent(
-        name="code-review",
-        url="https://code-review.example.com",
-        agent_card_url="https://code-review.example.com/.well-known/agent.json",
-        # Authentication for this agent
-        auth_type="oauth2",
-        client_id="...",
-        client_secret="...",
-    )
-)
-```
-
-## Agent Cards
-
-Agent Cards advertise capabilities in JSON format. FastAgentic auto-generates these from your endpoint definitions:
-
-### Generated Agent Card
-
-```json
-{
-  "name": "Support Triage",
-  "description": "AI-powered support ticket triage and routing",
-  "url": "https://triage.example.com",
-  "protocolVersion": "0.3",
-  "provider": {
-    "organization": "Example Corp",
-    "url": "https://example.com"
-  },
-  "capabilities": {
-    "streaming": true,
-    "pushNotifications": true,
-    "extendedCard": true
-  },
-  "skills": [
-    {
-      "id": "support-triage",
-      "name": "Triage Support Ticket",
-      "description": "Analyze and prioritize support tickets",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "title": {"type": "string"},
-          "description": {"type": "string"},
-          "customer_tier": {"type": "string", "enum": ["free", "pro", "enterprise"]}
-        },
-        "required": ["title", "description"]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]},
-          "category": {"type": "string"},
-          "suggested_assignee": {"type": "string"}
-        }
-      }
-    }
-  ],
-  "security": [
-    {
-      "type": "oauth2",
-      "flows": {
-        "clientCredentials": {
-          "tokenUrl": "https://auth.example.com/oauth/token",
-          "scopes": {
-            "triage:read": "Read ticket data",
-            "triage:write": "Create triage decisions"
-          }
-        }
-      }
-    }
-  ],
-  "interfaces": [
-    {
-      "type": "jsonrpc",
-      "url": "https://triage.example.com/a2a/rpc"
-    },
-    {
-      "type": "grpc",
-      "url": "grpcs://triage.example.com:443"
-    }
-  ]
-}
-```
-
-### Customizing Agent Card
-
-```python
-from fastagentic.protocols.a2a import AgentCardConfig
-
-configure_a2a(
-    app,
-    agent_card=AgentCardConfig(
-        name="Support Triage",
-        description="AI-powered support ticket triage",
-        provider={
-            "organization": "Example Corp",
-            "url": "https://example.com",
-        },
-        # Extended card requires authentication
-        extended_skills=["advanced-analytics"],
-    ),
-)
-```
-
-## A2A Endpoints
-
-FastAgentic exposes these A2A endpoints:
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/.well-known/agent.json` | GET | Public Agent Card |
-| `/a2a/agent-card` | GET | Extended Agent Card (authenticated) |
-| `/a2a/message/send` | POST | Send message to agent |
-| `/a2a/message/stream` | POST | Send message with streaming |
-| `/a2a/tasks` | GET | List tasks |
-| `/a2a/tasks/{id}` | GET | Get task status |
-| `/a2a/tasks/{id}/cancel` | POST | Cancel task |
-| `/a2a/tasks/{id}/subscribe` | GET | Subscribe to task updates (SSE) |
-| `/a2a/push/config` | POST | Configure push notifications |
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/.well-known/agent.json` | Agent card: name, description, version, protocols and skills (from `a2a_skill` endpoints) |
+| `POST` | `/a2a/tasks` | Create a task: `{"skill": "...", "input": { ... }}` |
+| `GET` | `/a2a/tasks/{task_id}` | Task status; includes `result` when completed or `error` when failed |
+| `DELETE` | `/a2a/tasks/{task_id}` | Cancel a task |
+| `GET` | `/a2a/agents` | List this app as an agent with its URL and protocols |
+| `GET` | `/a2a/ping` | Health check: `{"status": "ok", "version": "0.3", "agent": "..."}` |
 
 ## Task Lifecycle
 
-A2A tasks progress through defined states:
-
-```
-SUBMITTED → WORKING → COMPLETED
-                   ↘ FAILED
-                   ↘ CANCELLED
-                   ↘ REJECTED
-                   → INPUT_REQUIRED → (resume) → WORKING
-```
-
-### Delegating Tasks
+Create a task, poll it until it finishes, and optionally cancel it:
 
 ```python
-from fastagentic.protocols.a2a import A2AClient
+import time
+import httpx
 
-# Within an agent, delegate to another agent
-async def triage_handler(ticket: TicketIn, ctx: AgentContext) -> TicketOut:
-    # Check if research is needed
-    if ticket.requires_research:
-        # Delegate to research agent
-        research_result = await ctx.delegate(
-            skill="deep-research",
-            message={
-                "role": "user",
-                "parts": [{"text": f"Research: {ticket.description}"}]
-            },
-            # Wait for completion
-            await_result=True,
-            timeout=60,
-        )
-        ticket.research_context = research_result
+base = "http://127.0.0.1:8000"
 
-    # Continue with triage
-    return await triage_logic(ticket)
+created = httpx.post(
+    f"{base}/a2a/tasks",
+    json={"skill": "add-numbers", "input": {"a": 2, "b": 3}},
+).json()
+task_id = created["task_id"]
+
+for _ in range(30):
+    task = httpx.get(f"{base}/a2a/tasks/{task_id}").json()
+    if task["status"] in ("completed", "failed", "cancelled"):
+        break
+    time.sleep(0.1)
+
+print(task)
+
+# Cancel while it is still running
+httpx.delete(f"{base}/a2a/tasks/{task_id}")
 ```
 
-### Task Streaming
+A task moves through `pending`, `running`, `completed` / `failed` / `cancelled`. Creating a task whose skill is unknown returns `404`; an `input` that is not a JSON object or a missing/too-long `skill` returns `400`.
 
-```python
-# Stream task updates
-async for event in ctx.delegate_stream(
-    skill="deep-research",
-    message={"role": "user", "parts": [{"text": query}]},
-):
-    match event["type"]:
-        case "status":
-            print(f"Status: {event['status']}")
-        case "artifact":
-            print(f"Artifact: {event['artifact']}")
-        case "message":
-            print(f"Message: {event['message']}")
-```
+## Roadmap
 
-## Message Parts
+These parts are not in the package yet (importing or calling them will fail):
 
-A2A messages support multiple part types:
-
-```python
-from fastagentic.protocols.a2a import TextPart, FilePart, DataPart
-
-# Send multi-part message
-await ctx.delegate(
-    skill="document-analysis",
-    message={
-        "role": "user",
-        "parts": [
-            TextPart(text="Analyze this document"),
-            FilePart(
-                uri="s3://bucket/doc.pdf",
-                mime_type="application/pdf",
-            ),
-            DataPart(
-                data={"metadata": {"source": "upload"}},
-                schema_uri="https://schema.example.com/metadata",
-            ),
-        ]
-    }
-)
-```
-
-## Security
-
-### Authentication Schemes
-
-FastAgentic supports all A2A security schemes:
-
-```python
-from fastagentic.protocols.a2a import configure_a2a_security
-
-configure_a2a_security(
-    app,
-    schemes=[
-        # OAuth 2.0 (recommended)
-        {
-            "type": "oauth2",
-            "flows": {
-                "clientCredentials": {
-                    "tokenUrl": "https://auth.example.com/token",
-                    "scopes": {"agent:invoke": "Invoke agent skills"},
-                }
-            }
-        },
-        # API Key (simple)
-        {
-            "type": "apiKey",
-            "in": "header",
-            "name": "X-API-Key",
-        },
-        # Mutual TLS (high security)
-        {
-            "type": "mutualTLS",
-        },
-    ],
-)
-```
-
-### Signed Agent Cards (v0.3)
-
-Sign your Agent Card for verification:
-
-```python
-from fastagentic.protocols.a2a import sign_agent_card
-
-configure_a2a(
-    app,
-    signing_key="/path/to/private-key.pem",
-    signing_algorithm="RS256",
-)
-```
-
-## gRPC Support (v0.3)
-
-Enable gRPC transport for high-performance communication:
-
-```python
-from fastagentic.protocols.a2a import configure_a2a_grpc
-
-configure_a2a_grpc(
-    app,
-    enabled=True,
-    port=50051,
-    reflection=True,  # Enable gRPC reflection
-    max_message_size=4 * 1024 * 1024,  # 4MB
-)
-```
-
-## Push Notifications
-
-Configure webhook-based notifications:
-
-```python
-from fastagentic.protocols.a2a import PushConfig
-
-# As a client, register for push notifications
-await a2a_client.configure_push(
-    PushConfig(
-        url="https://my-service.example.com/webhooks/a2a",
-        events=["task.completed", "task.failed", "task.input_required"],
-        authentication={
-            "type": "bearer",
-            "token": "webhook-secret",
-        },
-    )
-)
-```
-
-## Integration with MCP
-
-A2A and MCP work together:
-
-| Use Case | Protocol |
-|----------|----------|
-| LLM needs to call a tool | MCP |
-| Agent needs to delegate to another agent | A2A |
-| External system needs agent capability | Both (MCP for tools, A2A for tasks) |
-
-### Bridge Example
-
-```python
-# Expose A2A skill as MCP tool
-@app.tool(
-    name="delegate_research",
-    mcp_enabled=True,
-)
-async def delegate_research(query: str, ctx: ToolContext) -> str:
-    """Delegate research to specialized agent via A2A."""
-    result = await ctx.a2a_delegate(
-        skill="deep-research",
-        message={"role": "user", "parts": [{"text": query}]},
-    )
-    return result.artifacts[0].parts[0].text
-```
-
-## Testing A2A
-
-```bash
-# Validate Agent Card
-fastagentic a2a validate
-
-# Test skill invocation
-fastagentic a2a invoke support-triage --input '{"title": "...", "description": "..."}'
-
-# List registered agents
-fastagentic a2a list
-
-# Check external agent connectivity
-fastagentic a2a ping https://external-agent.example.com
-```
-
-## External Integrations
-
-FastAgentic's A2A implementation interoperates with:
-
-| Platform | Integration |
-|----------|-------------|
-| **Google Vertex AI** | Agent Builder A2A support |
-| **Azure AI Foundry** | Copilot Studio A2A agents |
-| **LangChain** | LangGraph Cloud A2A |
-| **Salesforce** | Agentforce A2A |
-| **Custom** | Any A2A v0.3 compliant agent |
-
-## Next Steps
-
-- [MCP Implementation](mcp.md) - Model Context Protocol
-- [Templates](../templates/index.md) - Starter projects
-- [Operations Guide](../operations/index.md) - Production deployment
-
-## Sources
-
-- [A2A Specification v0.3](https://a2a-protocol.org/latest/specification/)
-- [A2A GitHub](https://github.com/google-a2a/A2A)
-- [A2A Python SDK](https://github.com/a2aproject/a2a-python)
+- Client-side helpers: `A2AClient`, `AgentRegistry`, `ExternalAgent`
+- Parts and card configuration: `AgentCardConfig`, `TextPart`, `DataPart`, `FilePart`, `PushConfig`
+- Extra transports and security helpers: `configure_a2a_grpc`, `configure_a2a_security`, `sign_agent_card`
+- Agent card endpoint under `/a2a/agent-card` (the card is served at `/.well-known/agent.json`)
+- Task streaming endpoints
