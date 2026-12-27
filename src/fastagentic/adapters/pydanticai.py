@@ -29,7 +29,7 @@ class PydanticAIAdapter(BaseAdapter):
         from pydantic_ai import Agent
         from fastagentic.adapters.pydanticai import PydanticAIAdapter
 
-        agent = Agent("openai:gpt-4o", result_type=MyOutput)
+        agent = Agent("openai:gpt-4o", output_type=MyOutput)
         adapter = PydanticAIAdapter(agent)
 
         @agent_endpoint(path="/analyze", runnable=adapter, stream=True)
@@ -119,16 +119,16 @@ class PydanticAIAdapter(BaseAdapter):
                 "messages": messages,
                 "context": {
                     "result": (
-                        result.data.model_dump()
-                        if hasattr(result.data, "model_dump")
-                        else result.data
+                        result.output.model_dump()
+                        if hasattr(result.output, "model_dump")
+                        else result.output
                     )
                 },
             },
             adapter_ctx,
         )
 
-        return result.data
+        return result.output
 
     async def stream(self, input: Any, ctx: AdapterContext | Any) -> AsyncIterator[StreamEvent]:
         """Stream events from the PydanticAI agent.
