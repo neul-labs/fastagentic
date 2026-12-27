@@ -385,3 +385,38 @@ class TestRateLimit:
         # Should be able to make requests again
         result = await limiter.check_request()
         assert result is True
+
+
+def test_with_retry_preserves_metadata():
+    from fastagentic.reliability.retry import with_retry
+
+    @with_retry(max_attempts=2)
+    async def sample():
+        """docstring"""
+        return 1
+
+    assert sample.__name__ == "sample"
+    assert sample.__doc__ == "docstring"
+
+
+@pytest.mark.asyncio
+async def test_non_retryable_error_propagates_on_last_attempt():
+    from fastagentic.reliability.retry import RetryExhausted, RetryPolicy
+
+    policy = RetryPolicy(max_attempts=1, initial_delay_ms=0)
+
+    async def boom():
+        raise ValueError("bad input")
+
+    with pytest.raises(ValueError):
+        await policy.execute(boom)
+
+    policy3 = RetryPolicy(
+        max_attempts=3, initial_delay_ms=0, retry_on=["server_error"]
+    )
+
+    async def server_error():
+        raise RuntimeError("500 server error")
+
+    with pytest.raises(RetryExhausted):
+        await policy3.execute(server_error)
