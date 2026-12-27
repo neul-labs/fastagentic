@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CostTracker.get_pricing` prices a versioned id by the longest known model name it starts with, so `gpt-4o-mini-2024-07-18` is no longer charged as `gpt-4o`, and a partial name such as `gpt` no longer matches any model (#55).
 - Token and tool streaming on the CrewAI events bus.
 - S3 checkpoint deletion now removes only the targeted checkpoint.
+- MCP prompt requests now return HTTP 400 before rendering if `arguments` is not an object, omits a required argument or includes an unknown one (#52).
 - MCP setup commands and docs.
 - Helm runtime chart rendering and health probes.
 
