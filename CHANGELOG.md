@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Duplicate decorator registrations warn instead of silently replacing the earlier function.
 
 - `run_opaque(..., use_cache=False)` always runs the agent, and `hooks=` / `policy_fingerprint=` feed the cache key.
 - `App.call_tool`, used by MCP HTTP and stdio tool calls, and `dispatch_llm_call` for custom LLM calls.

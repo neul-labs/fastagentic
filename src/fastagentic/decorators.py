@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import warnings
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar, overload
 
@@ -44,6 +45,21 @@ def get_prompts() -> dict[str, tuple[PromptDefinition, Callable[..., Any]]]:
 def get_endpoints() -> dict[str, tuple[EndpointDefinition, Callable[..., Any]]]:
     """Get all registered endpoints."""
     return _endpoints.copy()
+
+
+
+def _warn_if_replaced(registry: dict[str, tuple[Any, Any]], key: str, new_fn: Any, label: str) -> None:
+    existing = registry.get(key)
+    if existing is None:
+        return
+    old_fn = existing[1]
+    if old_fn is new_fn:
+        return
+    old_name = f"{getattr(old_fn, '__module__', '?')}.{getattr(old_fn, '__qualname__', repr(old_fn))}"
+    warnings.warn(
+        f"{label} '{key}' is already registered by {old_name}; replacing it",
+        stacklevel=3,
+    )
 
 
 def reset_registries() -> None:
@@ -170,6 +186,7 @@ def tool(
             scopes=scopes or [],
         )
 
+        _warn_if_replaced(_tools, tool_name, fn, "tool")
         _tools[tool_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -234,6 +251,7 @@ def resource(
             cache_ttl=cache_ttl,
         )
 
+        _warn_if_replaced(_resources, resource_name, fn, "resource")
         _resources[resource_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -303,6 +321,7 @@ def prompt(
             arguments=prompt_arguments,
         )
 
+        _warn_if_replaced(_prompts, prompt_name, fn, "prompt")
         _prompts[prompt_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -365,6 +384,7 @@ def agent_endpoint(
             scopes=scopes or [],
         )
 
+        _warn_if_replaced(_endpoints, path, fn, "endpoint")
         _endpoints[path] = (definition, fn)
 
         @functools.wraps(fn)
