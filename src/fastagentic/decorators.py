@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import warnings
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar, overload
 
@@ -24,6 +25,24 @@ _tools: dict[str, tuple[ToolDefinition, Callable[..., Any]]] = {}
 _resources: dict[str, tuple[ResourceDefinition, Callable[..., Any]]] = {}
 _prompts: dict[str, tuple[PromptDefinition, Callable[..., Any]]] = {}
 _endpoints: dict[str, tuple[EndpointDefinition, Callable[..., Any]]] = {}
+
+
+
+def _warn_if_replaced(
+    registry: dict[str, tuple[Any, Callable[..., Any]]],
+    key: str,
+    fn: Callable[..., Any],
+    kind: str,
+) -> None:
+    """Warn when a different function is registered under an existing name."""
+    existing = registry.get(key)
+    if existing is not None and existing[1] is not fn:
+        old = existing[1]
+        warnings.warn(
+            f"{kind} '{key}' is already registered by "
+            f"{getattr(old, '__module__', '?')}.{getattr(old, '__qualname__', '?')}; replacing it",
+            stacklevel=3,
+        )
 
 
 def get_tools() -> dict[str, tuple[ToolDefinition, Callable[..., Any]]]:
@@ -170,6 +189,7 @@ def tool(
             scopes=scopes or [],
         )
 
+        _warn_if_replaced(_tools, tool_name, fn, "Tool")
         _tools[tool_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -234,6 +254,7 @@ def resource(
             cache_ttl=cache_ttl,
         )
 
+        _warn_if_replaced(_resources, resource_name, fn, "Resource")
         _resources[resource_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -303,6 +324,7 @@ def prompt(
             arguments=prompt_arguments,
         )
 
+        _warn_if_replaced(_prompts, prompt_name, fn, "Prompt")
         _prompts[prompt_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -365,6 +387,7 @@ def agent_endpoint(
             scopes=scopes or [],
         )
 
+        _warn_if_replaced(_endpoints, path, fn, "Endpoint")
         _endpoints[path] = (definition, fn)
 
         @functools.wraps(fn)
