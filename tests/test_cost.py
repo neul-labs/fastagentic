@@ -1,5 +1,6 @@
 """Tests for FastAgentic cost tracking module."""
 
+import logging
 from datetime import datetime, timedelta
 
 import pytest
@@ -327,6 +328,27 @@ class TestGetPricing:
     @pytest.mark.parametrize("model", ["gpt", "claude-3", "unknown-model"])
     def test_partial_or_unknown_name_has_no_pricing(self, model):
         assert CostTracker().get_pricing(model) is None
+
+    @pytest.mark.parametrize(
+        ("model", "bare"),
+        [
+            ("openai/gpt-4o", "gpt-4o"),
+            ("openai:gpt-4o", "gpt-4o"),
+            ("anthropic/claude-3-5-haiku-20241022", "claude-3-5-haiku-20241022"),
+        ],
+    )
+    def test_provider_prefixed_model_names(self, model, bare):
+        tracker = CostTracker()
+        assert tracker.get_pricing(model) == tracker.get_pricing(bare)
+        assert tracker.get_pricing(model) is not None
+
+    def test_unknown_model_warns_once(self, caplog):
+        tracker = CostTracker()
+        with caplog.at_level(logging.WARNING, logger="fastagentic.cost.tracker"):
+            tracker.calculate_cost("mystery-model", 10, 10)
+            tracker.calculate_cost("mystery-model", 10, 10)
+        records = [r for r in caplog.records if "mystery-model" in r.getMessage()]
+        assert len(records) == 1
 
 
 class TestCostAggregation:

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Protocol
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -264,6 +267,7 @@ class CostTracker:
         """
         self._store = store or InMemoryCostStore()
         self._pricing = {**DEFAULT_PRICING}
+        self._warned_models: set[str] = set()
         if pricing:
             self._pricing.update({p.model: p for p in pricing.values()})
 
@@ -284,6 +288,24 @@ class CostTracker:
         Returns:
             ModelPricing or None if not found
         """
+        pricing = self._lookup_pricing(model)
+        if pricing is not None:
+            return pricing
+
+        # Provider-prefixed ids such as "openai/gpt-4o" or "openai:gpt-4o":
+        # strip the prefix and retry with the bare model name.
+        for sep in ("/", ":"):
+            if sep in model:
+                bare = model.split(sep, 1)[1]
+                pricing = self._lookup_pricing(bare)
+                if pricing is not None:
+                    return pricing
+                break
+
+        return None
+
+    def _lookup_pricing(self, model: str) -> ModelPricing | None:
+        """Look up pricing for an exact or versioned model name."""
         # Try exact match first
         if model in self._pricing:
             return self._pricing[model]
@@ -316,6 +338,12 @@ class CostTracker:
         """
         pricing = self.get_pricing(model)
         if pricing is None:
+            if model not in self._warned_models:
+                self._warned_models.add(model)
+                logger.warning(
+                    "No pricing configured for model %r; recording cost as 0.0",
+                    model,
+                )
             return 0.0
         return pricing.calculate_cost(input_tokens, output_tokens, cached_tokens)
 
