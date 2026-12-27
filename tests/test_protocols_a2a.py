@@ -207,6 +207,26 @@ class TestA2AAgentsEndpoint:
         assert agents[0]["version"] == "1.0.0"
         assert "a2a/v" in agents[0]["protocols"][0]
 
+    def test_registry_uses_request_base_url(self):
+        app = App(title="Discovery")
+        configure_a2a(app)
+        client = TestClient(app.fastapi, base_url="https://agents.test:8443")
+
+        response = client.get("/a2a/agents")
+
+        assert response.status_code == 200
+        assert response.json()["agents"][0]["url"] == "https://agents.test:8443"
+
+    def test_registry_prefers_public_url(self):
+        app = App(title="Discovery")
+        configure_a2a(app, public_url="https://public.test/agents/")
+        client = TestClient(app.fastapi, base_url="http://internal.test")
+
+        response = client.get("/a2a/agents")
+
+        assert response.status_code == 200
+        assert response.json()["agents"][0]["url"] == "https://public.test/agents"
+
 
 class TestA2ATasksEndpoints:
     """Tests for A2A task endpoints."""

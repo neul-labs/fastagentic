@@ -135,6 +135,7 @@ def configure_a2a(
     enabled: bool = True,
     require_auth: bool = False,
     protocols: list[str] | None = None,
+    public_url: str | None = None,
 ) -> None:
     """Configure A2A protocol routes on an App.
 
@@ -146,6 +147,7 @@ def configure_a2a(
         enabled: Whether to enable A2A routes
         require_auth: Whether to require authentication
         protocols: List of supported protocols
+        public_url: External base URL to advertise instead of the incoming request base URL
 
     Example:
         from fastagentic import App
@@ -297,14 +299,14 @@ def configure_a2a(
 
     # Agent registry (for internal agent discovery)
     @fastapi.get("/a2a/agents")
-    async def a2a_list_agents() -> JSONResponse:
+    async def a2a_list_agents(request: Request) -> JSONResponse:
         """List registered agents in the registry."""
         return JSONResponse(
             content={
                 "agents": [
                     {
                         "name": app.config.title,
-                        "url": "http://localhost:8000",  # Default URL since host is not configured
+                        "url": (public_url or str(request.base_url)).rstrip("/"),
                         "version": app.config.version,
                         "protocols": supported_protocols,
                     }

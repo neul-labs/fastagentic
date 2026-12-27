@@ -173,51 +173,55 @@ Additional hooks for specific adapters:
 
 ### Via App Configuration
 
+Register hook instances on the application, with a configuration object
+when required by the hook.
+
 ```python
 from fastagentic import App
-from fastagentic.hooks import LangfuseHook, LakeraHook
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
 
 app = App(
     title="My Agent",
-    hooks=[
-        LangfuseHook(public_key="...", secret_key="..."),
-        LakeraHook(api_key="..."),
-    ],
+    hooks=[LakeraHook(LakeraConfig())],
 )
 ```
 
-### Via Endpoint Decorator
+Set `LAKERA_API_KEY` before serving requests. The default Lakera configuration
+rejects flagged input, filters flagged LLM output and fails closed on API errors. See the
+[Lakera guide](integrations/lakera.md) for details.
+
+### Adding Hooks After App Construction
 
 ```python
-from fastagentic import agent_endpoint
-from fastagentic.hooks import GuardrailsAIHook, BraintrustHook
+from fastagentic import App, agent_endpoint
+from fastagentic.hooks import Hook, HookContext, HookResult
 
-@agent_endpoint(
-    path="/triage",
-    runnable=...,
-    pre_hooks=[
-        LakeraHook(api_key="..."),  # Before execution
-    ],
-    post_hooks=[
-        GuardrailsAIHook(rail_spec="validation.rail"),  # After execution
-    ],
-    eval_hooks=[
-        BraintrustHook(project="triage"),  # Async evaluation
-    ],
-)
-async def triage(ticket: TicketIn) -> TicketOut:
-    ...
+class RequestLogHook(Hook):
+    async def on_request(self, ctx: HookContext) -> HookResult:
+        print(f"Request to {ctx.endpoint}")
+        return HookResult.proceed()
+
+@agent_endpoint(path="/triage")
+async def triage(body: dict, ctx=None) -> dict:
+    return {"received": body}
+
+app = App()
+app.add_hook(RequestLogHook())
 ```
+
+**Not yet supported:** per-endpoint hook lists. `agent_endpoint` does not
+accept `pre_hooks`, `post_hooks`, or `eval_hooks`. Registered app hooks
+run for all endpoints at the lifecycle points that are dispatched.
 
 ### Via Decorator
 
 ```python
-from fastagentic.hooks import hook
+from fastagentic.hooks import HookContext, hook
 
 @hook("on_llm_end")
 async def log_tokens(ctx: HookContext):
-    print(f"Tokens used: {ctx.usage.total_tokens}")
-    print(f"Cost: ${ctx.usage.cost:.4f}")
+    if ctx.usage:
+        print(f"Tokens used: {ctx.usage.total_tokens}")
 ```
 
 ## Hook Context
@@ -225,19 +229,16 @@ async def log_tokens(ctx: HookContext):
 Every hook receives a `HookContext` with relevant metadata:
 
 ```python
-from fastagentic.hooks import HookContext
+from fastagentic.hooks import HookContext, hook
 
 @hook("on_llm_end")
 async def my_hook(ctx: HookContext):
     # Run information
     ctx.run_id          # Unique run identifier
     ctx.endpoint        # Endpoint path
-    ctx.adapter         # Adapter name (pydanticai, langgraph, etc.)
 
     # User information
     ctx.user            # Authenticated user (if OIDC configured)
-    ctx.tenant          # Tenant identifier (if multi-tenant)
-    ctx.scopes          # OAuth scopes
 
     # Request/Response
     ctx.request         # Original request data
@@ -247,32 +248,25 @@ async def my_hook(ctx: HookContext):
     ctx.model           # Model name
     ctx.messages        # Messages sent to LLM
     ctx.usage           # Token usage and cost
-    ctx.usage.input_tokens
-    ctx.usage.output_tokens
-    ctx.usage.total_tokens
-    ctx.usage.cost
+    if ctx.usage:
+        ctx.usage.input_tokens
+        ctx.usage.output_tokens
+        ctx.usage.total_tokens
+        ctx.usage.cost
 
     # Tool-specific (in on_tool_* hooks)
     ctx.tool_name       # Tool being called
-    ctx.tool_args       # Tool arguments
-    ctx.tool_result     # Tool result (in on_tool_result)
+    ctx.tool_input      # Tool arguments
+    ctx.tool_output     # Tool result (in on_tool_result)
 
     # Graph-specific (in on_node_* hooks)
     ctx.node_name       # Current node
-    ctx.graph_state     # Current graph state
-
-    # Checkpoint (in on_checkpoint/on_resume)
-    ctx.checkpoint_id   # Checkpoint identifier
-    ctx.checkpoint_data # Serialized state
+    ctx.node_input      # Node input
+    ctx.node_output     # Node output
 
     # Error (in on_error/on_retry)
     ctx.error           # Exception object
     ctx.retry_count     # Current retry attempt
-    ctx.max_retries     # Configured max retries
-
-    # Timing
-    ctx.started_at      # Request start time
-    ctx.duration_ms     # Duration so far (in post hooks)
 
     # Metadata
     ctx.metadata        # Custom metadata dict (mutable)
@@ -283,7 +277,7 @@ async def my_hook(ctx: HookContext):
 Hooks can return values to modify execution:
 
 ```python
-from fastagentic.hooks import HookContext, HookResult
+from fastagentic.hooks import HookContext, HookResult, hook
 
 @hook("on_request")
 async def validate_input(ctx: HookContext) -> HookResult:
@@ -292,11 +286,11 @@ async def validate_input(ctx: HookContext) -> HookResult:
         return HookResult.reject("Request contains PII")
 
     # Modify request
-    return HookResult.modify(request=sanitize(ctx.request))
+    return HookResult.modify(sanitize(ctx.request))
 
 @hook("on_tool_call")
 async def authorize_tool(ctx: HookContext) -> HookResult:
-    if ctx.tool_name == "delete_record" and not ctx.user.is_admin:
+    if ctx.tool_name == "delete_record" and (not ctx.user or "admin" not in ctx.user.roles):
         # Skip this tool call
         return HookResult.skip("Unauthorized tool access")
 
@@ -307,7 +301,7 @@ async def authorize_tool(ctx: HookContext) -> HookResult:
 async def filter_output(ctx: HookContext) -> HookResult:
     # Modify response before returning
     filtered = redact_sensitive(ctx.response)
-    return HookResult.modify(response=filtered)
+    return HookResult.modify(filtered)
 ```
 
 ### HookResult Options
@@ -318,48 +312,17 @@ async def filter_output(ctx: HookContext) -> HookResult:
 | `HookResult.modify(...)` | Continue with modified data |
 | `HookResult.skip(reason)` | Skip current operation (tool/node) |
 | `HookResult.reject(reason)` | Abort execution with error |
-| `HookResult.retry(after_ms)` | Trigger retry after delay |
+| `HookResult.retry(max_retries)` | Return retry request (not automatically retried by dispatcher) |
 
 ## Async vs Sync Execution
 
-### Blocking Hooks
+Hook functions may be synchronous or asynchronous. The dispatcher awaits
+an asynchronous hook before proceeding, and runs registered hooks in order.
+An `async def` does not make a hook fire-and-forget.
 
-Most hooks block execution until complete:
-
-```python
-@hook("on_llm_start")
-async def guardrail_check(ctx: HookContext) -> HookResult:
-    # This runs before the LLM call proceeds
-    result = await lakera.check(ctx.messages)
-    if result.is_unsafe:
-        return HookResult.reject("Content policy violation")
-    return HookResult.proceed()
-```
-
-### Non-Blocking Hooks
-
-Eval hooks run asynchronously and don't block the response:
-
-```python
-@agent_endpoint(
-    path="/chat",
-    runnable=...,
-    eval_hooks=[
-        BraintrustHook(project="chat"),  # Runs async, doesn't delay response
-    ],
-)
-```
-
-To make any hook non-blocking:
-
-```python
-from fastagentic.hooks import hook, HookMode
-
-@hook("on_response", mode=HookMode.ASYNC)
-async def log_analytics(ctx: HookContext):
-    # Fire and forget - doesn't block response
-    await analytics.track(ctx.run_id, ctx.usage)
-```
+**Not yet supported:** non-blocking evaluation hooks or a separate async
+hook mode. Keep inline checks fast; run expensive evaluations outside the
+request path using your own background processing.
 
 ## Writing Custom Hooks
 
@@ -370,114 +333,75 @@ from fastagentic.hooks import hook, HookContext
 
 @hook("on_llm_end")
 async def track_costs(ctx: HookContext):
-    await cost_tracker.record(
-        user=ctx.user.id,
-        model=ctx.model,
-        tokens=ctx.usage.total_tokens,
-        cost=ctx.usage.cost,
-    )
+    if ctx.usage:
+        print(ctx.model, ctx.usage.total_tokens, ctx.usage.cost)
 ```
 
 ### Hook Class
 
-For hooks with configuration or state:
+Subclass `Hook` and override only the lifecycle methods you need.
 
 ```python
-from fastagentic.hooks import BaseHook, HookContext
+from fastagentic import App
+from fastagentic.hooks import Hook, HookContext, HookResult
 
-class CostAlertHook(BaseHook):
-    hooks = ["on_llm_end"]  # Which lifecycle points to listen
+class CostAlertHook(Hook):
+    def __init__(self, token_threshold: int):
+        self.token_threshold = token_threshold
 
-    def __init__(self, threshold: float, slack_webhook: str):
-        self.threshold = threshold
-        self.slack_webhook = slack_webhook
-        self.session_cost = 0.0
+    async def on_llm_end(self, ctx: HookContext) -> HookResult:
+        if ctx.usage and ctx.usage.total_tokens > self.token_threshold:
+            print(f"Run {ctx.run_id} exceeded its token threshold")
+        return HookResult.proceed()
 
-    async def on_llm_end(self, ctx: HookContext):
-        self.session_cost += ctx.usage.cost
-
-        if self.session_cost > self.threshold:
-            await self.send_alert(ctx)
-
-    async def send_alert(self, ctx: HookContext):
-        await httpx.post(self.slack_webhook, json={
-            "text": f"Cost alert: Run {ctx.run_id} exceeded ${self.threshold}"
-        })
-
-# Usage
-app = App(
-    hooks=[CostAlertHook(threshold=1.0, slack_webhook="...")]
-)
+app = App(hooks=[CostAlertHook(token_threshold=1000)])
 ```
 
 ### Multi-Hook Class
 
 ```python
-class ObservabilityHook(BaseHook):
-    hooks = ["on_request", "on_response", "on_error"]
+from fastagentic.hooks import Hook, HookContext, HookResult
 
-    async def on_request(self, ctx: HookContext):
-        ctx.metadata["trace_id"] = generate_trace_id()
-        span = tracer.start_span("agent_request")
-        ctx.metadata["span"] = span
+class ObservabilityHook(Hook):
+    async def on_request(self, ctx: HookContext) -> HookResult:
+        print(f"Started {ctx.run_id}")
+        return HookResult.proceed()
 
-    async def on_response(self, ctx: HookContext):
-        span = ctx.metadata.get("span")
-        if span:
-            span.set_attribute("tokens", ctx.usage.total_tokens)
-            span.end()
+    async def on_response(self, ctx: HookContext) -> HookResult:
+        print(f"Finished {ctx.run_id}")
+        return HookResult.proceed()
 
-    async def on_error(self, ctx: HookContext):
-        span = ctx.metadata.get("span")
-        if span:
-            span.record_exception(ctx.error)
-            span.end()
+    async def on_error(self, ctx: HookContext) -> HookResult:
+        print(f"Failed {ctx.run_id}: {type(ctx.error).__name__}")
+        return HookResult.proceed()
 ```
 
 ## Fail-Open vs Fail-Closed
 
-Configure hook failure behavior:
+The dispatcher fails closed when a hook raises or rejects. Some integrations
+have their own configuration for handling API errors. Lakera uses
+`block_on_detect` (not a generic hook failure-mode enum).
 
 ```python
-from fastagentic.hooks import LakeraHook, FailureMode
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
 
-# Fail-closed: Block execution if hook fails
-LakeraHook(api_key="...", on_failure=FailureMode.REJECT)
+# Block detections and API failures (default).
+strict = LakeraHook(LakeraConfig(block_on_detect=True))
 
-# Fail-open: Log and continue if hook fails
-LakeraHook(api_key="...", on_failure=FailureMode.WARN)
-
-# Custom handler
-LakeraHook(
-    api_key="...",
-    on_failure=lambda ctx, error: log_and_alert(error),
-)
+# Log detections and API errors without blocking.
+observe_only = LakeraHook(LakeraConfig(block_on_detect=False))
 ```
+
+Prefer blocking mode for security enforcement.
 
 ## Hook Ordering
 
-Hooks execute in registration order:
+App hook instances run in registration order for each dispatched event,
+followed by functions registered with `@hook`. Rejection can stop dispatch
+before later hooks run.
 
-```python
-app = App(
-    hooks=[
-        AuthEnrichmentHook(),      # 1st
-        LakeraHook(api_key="..."), # 2nd
-        LangfuseHook(...),         # 3rd
-    ],
-)
-```
-
-For endpoint-specific hooks:
-
-```python
-@agent_endpoint(
-    path="/chat",
-    pre_hooks=[InputValidationHook(), RateLimitHook()],  # In order
-    post_hooks=[OutputFilterHook()],
-    eval_hooks=[BraintrustHook(...)],  # Async, order doesn't matter
-)
-```
+**Not yet supported:** endpoint-specific hook ordering and separate
+non-blocking evaluation lists.
 
 ## Built-in Hooks
 
@@ -485,10 +409,8 @@ FastAgentic includes simple built-in hooks:
 
 | Hook | Purpose |
 |------|---------|
-| `OTELHook` | OpenTelemetry span export |
 | `CostTrackingHook` | Basic token/cost counters |
-| `AuditLogHook` | Structured audit logging |
-| `RateLimitHook` | Simple rate limiting |
+| `AuditHook` | Structured audit logging |
 
 For advanced use cases, use first-class integrations.
 
@@ -503,27 +425,15 @@ See [Integrations Guide](integrations/index.md) for detailed setup:
 | [Lakera](integrations/lakera.md) | `on_llm_start` | Prompt injection detection |
 | [Guardrails AI](integrations/guardrails.md) | `on_response` | Output validation |
 | [Mem0](integrations/mem0.md) | Memory provider | Persistent memory |
-| [Braintrust](integrations/braintrust.md) | Eval hooks | Experiment tracking |
+| [Braintrust](integrations/braintrust.md) _(planned)_ | External evaluation | Experiment tracking |
 
 ## Performance Considerations
 
-1. **Keep hooks fast** — Blocking hooks add latency to every request
-2. **Use async mode** for non-critical logging/analytics
-3. **Batch operations** in hooks when possible
-4. **Set timeouts** on external API calls in hooks
-5. **Monitor hook latency** via the `hook_duration_ms` metric
-
-```python
-# Bad: Slow blocking hook
-@hook("on_response")
-async def slow_hook(ctx: HookContext):
-    await external_api.call()  # Blocks response
-
-# Good: Non-blocking for non-critical work
-@hook("on_response", mode=HookMode.ASYNC)
-async def fast_hook(ctx: HookContext):
-    await external_api.call()  # Doesn't block response
-```
+1. **Keep hooks fast** — Hooks are awaited and add latency to requests.
+2. **Offload expensive evaluations** using an independently managed queue.
+3. **Batch operations** in hooks when possible.
+4. **Set timeouts** on external API calls in hooks.
+5. **Measure hook latency** in your application.
 
 ## Next Steps
 

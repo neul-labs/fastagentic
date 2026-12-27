@@ -17,6 +17,19 @@ from fastagentic.cluster import (
     WorkerStatus,
 )
 
+
+def test_cluster_types_public_exports() -> None:
+    """The documented imports expose the original classes."""
+    from fastagentic import cluster
+    from fastagentic.cluster import InMemoryWorkerRegistry
+    from fastagentic.cluster.task import TaskPriority as ImplementationTaskPriority
+    from fastagentic.cluster.worker import InMemoryWorkerRegistry as ImplementationRegistry
+
+    assert InMemoryWorkerRegistry is ImplementationRegistry
+    assert TaskPriority is ImplementationTaskPriority
+    assert {"InMemoryWorkerRegistry", "TaskPriority"} <= set(cluster.__all__)
+
+
 # ============================================================================
 # Worker Tests
 # ============================================================================
