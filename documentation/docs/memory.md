@@ -39,10 +39,10 @@ Persists user context across sessions:
 
 ```python
 from fastagentic import App
-from fastagentic.integrations.mem0 import Mem0Provider
+from fastagentic.integrations.mem0 import Mem0Integration
 
 app = App(
-    memory=Mem0Provider(api_key="..."),
+    memory=Mem0Integration(api_key="...").as_memory_provider(),
 )
 ```
 
@@ -212,21 +212,14 @@ memory = PostgresProvider(
 
 ## Integrated Providers
 
-### Mem0Provider
+### Mem0Integration
 
 Specialized AI memory with automatic extraction:
 
 ```python
-from fastagentic.integrations.mem0 import Mem0Provider
+from fastagentic.integrations.mem0 import Mem0Integration
 
-memory = Mem0Provider(
-    api_key="...",
-    # Optional: self-hosted config
-    config={
-        "vector_store": {"provider": "qdrant", ...},
-        "llm": {"provider": "openai", ...},
-    },
-)
+memory = Mem0Integration(api_key="...").as_memory_provider()
 ```
 
 **Capabilities:**
@@ -238,26 +231,9 @@ memory = Mem0Provider(
 
 See [Mem0 Integration](integrations/mem0.md) for details.
 
-### ZepProvider
+### ZepProvider (not built in)
 
-Session memory with auto-summarization:
-
-```python
-from fastagentic.integrations.zep import ZepProvider
-
-memory = ZepProvider(
-    api_key="...",
-    # Or self-hosted
-    url="http://localhost:8000",
-)
-```
-
-**Capabilities:**
-- Conversation history with summarization
-- Semantic search
-- Entity extraction
-- Temporal awareness
-- Good for: Chat applications, session context
+Zep is not built into the current package. See [Choosing Integrations](guides/choosing-integrations.md) for shipped options.
 
 ---
 
@@ -275,7 +251,7 @@ from fastagentic.memory import inject_memory
     path="/chat",
     runnable=...,
     memory=inject_memory(
-        provider=Mem0Provider(...),
+        provider=Mem0Integration(...).as_memory_provider(),
         strategy="relevant",
         max_memories=10,
     ),
@@ -381,7 +357,7 @@ from fastagentic.memory import RedisSessionMemory
 
 app = App(
     # Long-term memory
-    memory=Mem0Provider(...),
+    memory=Mem0Integration(...).as_memory_provider(),
 
     # Session memory (separate)
     session_memory=RedisSessionMemory(
@@ -478,7 +454,7 @@ async def delete_user_data(user_id: str, ctx: AppContext):
 from fastagentic.memory import EncryptedProvider
 
 memory = EncryptedProvider(
-    provider=Mem0Provider(...),
+    provider=Mem0Integration(...).as_memory_provider(),
     encryption_key=os.getenv("MEMORY_ENCRYPTION_KEY"),
 )
 ```
@@ -505,10 +481,10 @@ fastagentic_memory_bytes{provider="redis"} 1048576
 | Use Case | Recommended Provider |
 |----------|---------------------|
 | Simple session state | `RedisProvider` |
-| Conversation history | `ZepProvider` |
-| Long-term personalization | `Mem0Provider` |
+| Conversation history | `RedisSessionMemory` (Zep not built in) |
+| Long-term personalization | `Mem0Integration` |
 | Enterprise/compliance | `PostgresProvider` |
-| Semantic search required | `Mem0Provider`, `ZepProvider` |
+| Semantic search required | `Mem0Integration` |
 | Self-hosted requirement | Any (all support self-host) |
 
 ---

@@ -188,14 +188,14 @@ Documentation is a first-class deliverable in every release. Each feature ships 
 
 **Memory Integrations:**
 - `MemoryProvider` abstract interface
-- `Mem0Provider` — Persistent user memory
-- `ZepProvider` — Session memory with summaries
+- `Mem0Integration` — Persistent user memory
+- Zep — Session memory with summaries *(not built in)*
 - `RedisProvider` — Simple built-in option
 - Memory injection into agent context
 
 **Rate Limiting & Cost Control:**
 - Simple built-in rate limiter (RPM, TPM, by user/tenant)
-- `PortkeyGateway` — LLM gateway with fallbacks, caching
+- `PortkeyIntegration` — LLM gateway with fallbacks, caching
 - `LiteLLMGateway` — Multi-provider routing
 - Cost guardrails with automatic model downgrade
 - Budget alerts and hard limits

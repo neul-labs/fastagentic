@@ -193,18 +193,20 @@ Rate your readiness (0-3 per category):
 
 - [ ] **Model fallbacks** — Switch models when primary fails
   ```python
-  from fastagentic.integrations.portkey import PortkeyGateway
+  from fastagentic.integrations.portkey import PortkeyIntegration
 
   app = App(
-      llm_gateway=PortkeyGateway(
-          config={
-              "strategy": {"mode": "fallback"},
-              "targets": [
-                  {"virtual_key": "openai"},
-                  {"virtual_key": "anthropic"},
-              ],
-          },
-      ),
+      integrations=[
+          PortkeyIntegration(
+              config={
+                  "strategy": {"mode": "fallback"},
+                  "targets": [
+                      {"virtual_key": "openai"},
+                      {"virtual_key": "anthropic"},
+                  ],
+              },
+          )
+      ],
   )
   ```
 
