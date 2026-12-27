@@ -12,15 +12,15 @@ pip install fastagentic[lakera]
 
 ```python
 from fastagentic import App
-from fastagentic.integrations.lakera import LakeraHook
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
 
 app = App(
     title="My Agent",
-    hooks=[
-        LakeraHook(api_key="..."),
-    ],
+    hooks=[LakeraHook(LakeraConfig())],
 )
 ```
+
+Set `LAKERA_API_KEY` in the environment before serving requests.
 
 ## Configuration
 
@@ -30,221 +30,81 @@ app = App(
 export LAKERA_API_KEY="..."
 ```
 
-```python
-app = App(hooks=[LakeraHook()])  # Auto-reads from env
-```
-
 ### Options
+
+Pass a `LakeraConfig` instance to `LakeraHook`.
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `api_key` | Lakera API key | `$LAKERA_API_KEY` |
-| `endpoint` | API endpoint | `https://api.lakera.ai` |
-| `categories` | Detection categories to enable | All |
-| `on_failure` | Hook failure mode: `warn`, `reject` | `reject` |
-| `on_detection` | Detection mode: `reject`, `warn`, `flag` | `reject` |
-| `timeout_ms` | API timeout | `5000` |
+| `api_key` | Lakera API key, or read `LAKERA_API_KEY` | None |
+| `block_on_detect` | Reject detections and API errors | True |
+| `check_input` | Check incoming requests and LLM inputs | True |
+| `check_output` | Check LLM outputs | True |
+| `log_detections` | Log detections | True |
+| `timeout` | HTTP timeout in seconds | 5.0 |
+
+The API determines the returned categories. The current implementation
+does not send category filters or confidence thresholds to the service.
 
 ## What Gets Checked
 
-The `LakeraHook` runs on `on_llm_start` and checks:
-
-| Category | Description |
-|----------|-------------|
-| `prompt_injection` | Attempts to override system prompts |
-| `jailbreak` | Attempts to bypass safety measures |
-| `pii` | Personal identifiable information |
-| `toxic_content` | Harmful or offensive content |
-| `relevant_language` | Off-topic or irrelevant input |
+The hook scans incoming requests and tool inputs, and, where dispatched
+by an adapter or `dispatch_llm_call`, LLM inputs and outputs. It does not
+implement `on_response`, so endpoint output validation requires a separate hook.
 
 ## Detection Behavior
 
 ### Reject (Default)
 
-Block the request immediately:
+```python
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
+
+guard = LakeraHook(LakeraConfig(block_on_detect=True))
+```
+
+Flagged request, LLM input and tool input content is rejected. Flagged LLM
+output returns a modification with filtered text; callbacks that cannot
+apply a modification stop the run instead. Endpoint request rejection is
+returned as HTTP 403.
+
+### Observe Only
 
 ```python
-LakeraHook(
-    on_detection="reject",  # Return 400 error
-)
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
+
+guard = LakeraHook(LakeraConfig(block_on_detect=False))
 ```
 
-Response:
-
-```json
-{
-  "error": "Content policy violation",
-  "code": "GUARDRAIL_REJECTED",
-  "category": "prompt_injection"
-}
-```
-
-### Warn
-
-Log and continue:
-
-```python
-LakeraHook(
-    on_detection="warn",  # Log warning, continue execution
-)
-```
-
-### Flag
-
-Continue but mark in metadata:
-
-```python
-LakeraHook(
-    on_detection="flag",  # Add flag to response metadata
-)
-
-# In response:
-# {"result": "...", "metadata": {"guardrail_flags": ["prompt_injection"]}}
-```
-
-## Category Configuration
-
-Enable specific categories:
-
-```python
-LakeraHook(
-    categories=[
-        "prompt_injection",  # Always recommended
-        "jailbreak",
-        # "pii",  # Disable PII detection
-        # "toxic_content",
-    ],
-)
-```
+Detections are recorded in hook context metadata and checks proceed.
+This mode is not an enforcement boundary.
 
 ## Per-Endpoint Configuration
 
-```python
-@agent_endpoint(
-    path="/public",
-    runnable=...,
-    pre_hooks=[
-        LakeraHook(
-            on_detection="reject",
-            categories=["prompt_injection", "jailbreak", "toxic_content"],
-        ),
-    ],
-)
-async def public_endpoint(input: Input) -> Output:
-    ...
-
-@agent_endpoint(
-    path="/internal",
-    runnable=...,
-    pre_hooks=[
-        LakeraHook(
-            on_detection="warn",  # Less strict for internal
-            categories=["prompt_injection"],
-        ),
-    ],
-)
-async def internal_endpoint(input: Input) -> Output:
-    ...
-```
-
-## Custom Handling
+**Not yet supported:** per-endpoint hook arguments on `agent_endpoint`.
+Use an app-level hook. To use different policies for different endpoints,
+implement a `Hook` subclass that selects the policy using `ctx.endpoint`.
 
 ```python
-from fastagentic.hooks import hook, HookContext, HookResult
-from fastagentic.integrations.lakera import LakeraClient
+from fastagentic import App
+from fastagentic.integrations.lakera import LakeraConfig, LakeraHook
 
-lakera = LakeraClient(api_key="...")
-
-@hook("on_llm_start")
-async def custom_guardrail(ctx: HookContext) -> HookResult:
-    result = await lakera.check(ctx.messages)
-
-    if result.flagged:
-        # Custom logging
-        await audit_log.record(
-            user=ctx.user.id,
-            category=result.category,
-            input=ctx.messages,
-        )
-
-        if result.category == "prompt_injection":
-            return HookResult.reject("Prompt injection detected")
-        else:
-            # Allow with warning
-            ctx.metadata["guardrail_warning"] = result.category
-            return HookResult.proceed()
-
-    return HookResult.proceed()
+app = App()
+app.add_hook(LakeraHook(LakeraConfig(check_input=True, check_output=True)))
 ```
 
 ## Fail-Open vs Fail-Closed
 
-### Fail-Closed (Recommended for Production)
-
-If Lakera API is unavailable, block the request:
-
-```python
-LakeraHook(
-    on_failure="reject",  # API errors = blocked
-)
-```
-
-### Fail-Open
-
-If Lakera API is unavailable, log and continue:
-
-```python
-LakeraHook(
-    on_failure="warn",  # API errors = continue with warning
-)
-```
-
-## Metrics
-
-FastAgentic exposes Lakera metrics:
-
-```
-fastagentic_guardrail_checks_total{provider="lakera"} 10523
-fastagentic_guardrail_rejections_total{provider="lakera", category="prompt_injection"} 47
-fastagentic_guardrail_latency_ms{provider="lakera", quantile="p99"} 89
-```
-
-## Caching
-
-Reduce API calls with caching:
-
-```python
-LakeraHook(
-    cache_enabled=True,
-    cache_ttl_seconds=300,  # 5 minute cache
-    cache_max_size=1000,
-)
-```
-
-## Rate Limiting
-
-Handle Lakera rate limits gracefully:
-
-```python
-LakeraHook(
-    rate_limit_behavior="queue",  # or "fail", "skip"
-    max_concurrent_requests=10,
-)
-```
+Default `block_on_detect=True` treats a missing API key or HTTP failure
+as a detection. Setting it to `False` allows checks to proceed when the API fails.
+Prefer fail-closed for production enforcement.
 
 ## Troubleshooting
 
-### High latency
-
-- Enable caching for repeated inputs
-- Increase timeout if network is slow
-- Check if categories can be reduced
-
-### False positives
-
-- Review detection categories
-- Use `flag` mode instead of `reject`
-- Implement custom post-processing
+- Check that `LAKERA_API_KEY` is set and valid.
+- Review detection logs and configure the HTTP timeout as appropriate.
+- Test input and output event coverage for your adapter.
+- Caching, per-endpoint lists and rate-limit queue options are not
+  exposed by the current Lakera hook.
 
 ## Next Steps
 

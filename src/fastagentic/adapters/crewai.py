@@ -61,6 +61,16 @@ class CrewAIAdapter(BaseAdapter):
         self.stream_task_output = stream_task_output
         self.checkpoint_tasks = checkpoint_tasks
 
+    def _record_usage(self, result: Any, adapter_ctx: AdapterContext) -> None:
+        """Accumulate token counts when the CrewAI result exposes usage."""
+        token_usage = getattr(result, "token_usage", None)
+        if token_usage is None:
+            return
+        usage = adapter_ctx.agent_ctx.usage
+        usage.input_tokens += getattr(token_usage, "prompt_tokens", 0) or 0
+        usage.output_tokens += getattr(token_usage, "completion_tokens", 0) or 0
+        usage.total_tokens += getattr(token_usage, "total_tokens", 0) or 0
+
     async def invoke(self, input: Any, ctx: AdapterContext | Any) -> Any:
         """Run the CrewAI crew and return the result.
 
@@ -92,6 +102,7 @@ class CrewAIAdapter(BaseAdapter):
             None,
             lambda: self.crew.kickoff(inputs=input),
         )
+        self._record_usage(result, adapter_ctx)
 
         # Create checkpoint with final state
         if self.checkpoint_tasks:
@@ -205,6 +216,7 @@ class CrewAIAdapter(BaseAdapter):
                 None,
                 lambda: self.crew.kickoff(inputs=input),
             )
+            self._record_usage(result, adapter_ctx)
 
             # Emit completion events for each task/agent with checkpoints
             for i, task in enumerate(self.crew.tasks):
@@ -463,6 +475,7 @@ class CrewAIAdapter(BaseAdapter):
 
                 # Get final result
                 result = await crew_task
+                self._record_usage(result, ctx)
 
                 # Crew complete
                 yield StreamEvent(
@@ -552,6 +565,7 @@ class CrewAIAdapter(BaseAdapter):
 
             # Wait for completion
             result = await task
+            self._record_usage(result, adapter_ctx)
 
             yield StreamEvent(
                 type=StreamEventType.DONE,
