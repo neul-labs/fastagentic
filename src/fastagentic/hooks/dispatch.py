@@ -51,6 +51,7 @@ CORE_EVENTS: frozenset[str] = frozenset(
         "on_request",
         "on_response",
         "on_error",
+        "on_retry",
         "on_tool_call",
         "on_tool_result",
         "on_checkpoint",
@@ -71,7 +72,6 @@ FRAMEWORK_EVENTS: frozenset[str] = frozenset(
 #: hook for one of these warns loudly, so it never fails open in silence.
 UNDISPATCHED_EVENTS: frozenset[str] = frozenset(
     {
-        "on_retry",
         "on_memory_add",
         "on_memory_search",
         "on_agent_start",

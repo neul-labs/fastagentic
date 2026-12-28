@@ -14,6 +14,8 @@ FastAgentic provides lightweight reliability patterns for agent execution. These
 
 FastAgentic's built-in patterns cover 80% of use cases. For the other 20%, plug in specialized tools.
 
+> **Endpoint execution order & streaming note:** For non-streaming `@agent_endpoint` routes, policies wrap the runnable as **circuit breaker (outer) → retry (middle, dispatching `on_retry`) → timeout per attempt (inner)**. For **streaming** endpoints (`stream=True`), only `circuit_breaker` and `timeout` are applied—retrying a partially sent stream would duplicate events. Non-streaming HTTP error mapping returns **504** for `TimeoutExceeded`, **503** for `CircuitOpenError`, and **502** for `RetryExhausted`.
+
 ---
 
 ## Retry Policy

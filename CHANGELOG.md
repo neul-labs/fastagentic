@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `retry`, `timeout`, and `circuit_breaker` parameters on `@agent_endpoint` and `EndpointDefinition`, with circuit breaker → retry → timeout wrapping (and `on_retry` hook dispatch) for non-streaming endpoints, timeout + circuit breaker only for streaming endpoints, and HTTP status mapping (`TimeoutExceeded` → 504, `CircuitOpenError` → 503, `RetryExhausted` → 502) (#80).
 - `run_opaque(..., use_cache=False)` always runs the agent, and `hooks=` / `policy_fingerprint=` feed the cache key.
 - `App.call_tool`, used by MCP HTTP and stdio tool calls, and `dispatch_llm_call` for custom LLM calls.
 - `CostTracker.from_litellm()` builds a tracker from `litellm.model_cost`, the price table in the installed LiteLLM package, so per-token prices come from the same table the LiteLLM integration already reads.
