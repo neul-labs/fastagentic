@@ -330,6 +330,9 @@ def agent_endpoint(
     mcp_tool: str | None = None,
     a2a_skill: str | None = None,
     scopes: list[str] | None = None,
+    retry: Any = None,
+    timeout: Any = None,
+    circuit_breaker: Any = None,
 ) -> Callable[[Callable[P, T]], Callable[P, T]]:
     """Decorator to register a function as an agent endpoint.
 
@@ -363,8 +366,13 @@ def agent_endpoint(
             mcp_tool=mcp_tool,
             a2a_skill=a2a_skill,
             scopes=scopes or [],
+            retry=retry,
+            timeout=timeout,
+            circuit_breaker=circuit_breaker,
         )
 
+        fn._fastagentic_endpoint = definition  # type: ignore[attr-defined]
+        fn._fastagentic_runnable = runnable  # type: ignore[attr-defined]
         _endpoints[path] = (definition, fn)
 
         @functools.wraps(fn)

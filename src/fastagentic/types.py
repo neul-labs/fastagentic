@@ -88,6 +88,9 @@ class EndpointDefinition(BaseModel):
     mcp_tool: str | None = None
     a2a_skill: str | None = None
     scopes: list[str] = Field(default_factory=list)
+    retry: Any = None
+    timeout: Any = None
+    circuit_breaker: Any = None
 
 
 class MCPCapabilities(BaseModel):

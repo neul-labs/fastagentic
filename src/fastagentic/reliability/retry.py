@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -119,6 +120,7 @@ class RetryPolicy:
         self,
         func: Callable[..., T],
         *args: Any,
+        on_retry: Callable[[int, Exception, float], Any] | None = None,
         **kwargs: Any,
     ) -> T:
         """Execute a function with retry logic.
@@ -153,6 +155,10 @@ class RetryPolicy:
                     raise
 
                 delay = self.get_delay(attempt)
+                if on_retry is not None:
+                    maybe = on_retry(attempt, e, delay)
+                    if inspect.isawaitable(maybe):
+                        await maybe
                 await asyncio.sleep(delay)
 
         raise RetryExhausted(

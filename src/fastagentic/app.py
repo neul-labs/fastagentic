@@ -28,6 +28,7 @@ from fastagentic.hooks.dispatch import (
     overridden_events,
     warn_undispatched,
 )
+from fastagentic.reliability import CircuitOpenError, RetryExhausted, TimeoutExceeded
 
 if TYPE_CHECKING:
     from fastagentic.hooks.base import Hook
@@ -463,9 +464,6 @@ class App:
             async def stream_endpoint(
                 request: Request,
                 body: defn.input_model if defn.input_model else dict,  # type: ignore
-                _func: Callable[..., Any] = func,
-                _runnable: Any = runnable,
-                _defn: Any = defn,
             ) -> Response:
                 run_id = str(uuid.uuid4())
                 ctx = self._create_context(run_id, path, request)
@@ -477,14 +475,30 @@ class App:
                     return self._rejected_response(e)
                 _body = hctx.request
 
+                breaker = getattr(defn, "circuit_breaker", None)
+                timeout = getattr(defn, "timeout", None)
+
                 async def event_generator() -> AsyncIterator[dict[str, Any]]:
                     try:
-                        if _runnable and hasattr(_runnable, "stream"):
-                            async for event in _runnable.stream(_body, ctx):
+                        if breaker is not None and not breaker._can_attempt():
+                            raise CircuitOpenError(
+                                "Circuit is open",
+                                reset_time=breaker._last_failure_time,
+                            )
+                        if runnable and hasattr(runnable, "stream"):
+                            stream_iter = runnable.stream(_body, ctx)
+                            while True:
+                                try:
+                                    if timeout is not None:
+                                        event = await timeout.execute(stream_iter.__anext__)
+                                    else:
+                                        event = await stream_iter.__anext__()
+                                except StopAsyncIteration:
+                                    break
                                 yield {"event": event.type.value, "data": event.model_dump_json()}
                         else:
                             # Run the function directly
-                            result = await _func(_body, ctx=ctx)
+                            result = await func(_body, ctx=ctx)
                             hctx.response = result
                             await self.dispatch_hook("on_response", hctx)
                             result = hctx.response
@@ -501,6 +515,8 @@ class App:
                             "event": "error",
                             "data": f"Rejected by hook ({e.event}): {e.reason}",
                         }
+                    except CircuitOpenError as e:
+                        yield {"event": "error", "data": str(e) or "Circuit is open"}
                     except Exception as e:
                         logger.exception("Error in stream endpoint", error=str(e))
                         hctx.error = e
@@ -518,20 +534,19 @@ class App:
             async def invoke_endpoint(
                 request: Request,
                 body: defn.input_model if defn.input_model else dict,  # type: ignore
-                _func: Callable[..., Any] = func,
-                _runnable: Any = runnable,
-                _defn: Any = defn,
             ) -> Response:
                 run_id = str(uuid.uuid4())
                 ctx = self._create_context(run_id, path, request)
                 hctx = hook_context_for(ctx, request=body)
 
+                async def _callfunc() -> Any:
+                    if runnable and hasattr(runnable, "invoke"):
+                        return await runnable.invoke(hctx.request, ctx)
+                    return await func(hctx.request, ctx=ctx)
+
                 try:
                     await self.dispatch_hook("on_request", hctx)
-                    if _runnable and hasattr(_runnable, "invoke"):
-                        result = await _runnable.invoke(hctx.request, ctx)
-                    else:
-                        result = await _func(hctx.request, ctx=ctx)
+                    result = await self._invoke_with_reliability(defn, hctx, _callfunc)
 
                     hctx.response = result
                     await self.dispatch_hook("on_response", hctx)
@@ -542,6 +557,12 @@ class App:
                     return JSONResponse(content={"result": result})
                 except HookRejectedError as e:
                     return self._rejected_response(e)
+                except TimeoutExceeded as e:
+                    return JSONResponse(status_code=504, content={"error": str(e) or "Gateway timeout"})
+                except CircuitOpenError as e:
+                    return JSONResponse(status_code=503, content={"error": str(e) or "Service unavailable"})
+                except RetryExhausted as e:
+                    return JSONResponse(status_code=502, content={"error": str(e) or "Retry attempts exhausted"})
                 except Exception as e:
                     logger.exception("Error in endpoint", error=str(e))
                     hctx.error = e
@@ -555,6 +576,44 @@ class App:
                     )
 
             self._add_endpoint_route(path, defn, invoke_endpoint)
+
+
+    async def _invoke_with_reliability(
+        self,
+        defn: Any,
+        hctx: HookContext,
+        call: Callable[[], Any],
+    ) -> Any:
+        """Run an endpoint call wrapped in configured reliability policies.
+
+        Order: circuit breaker outermost, then retry, with timeout applied
+        to each attempt.
+        """
+        timeout = getattr(defn, "timeout", None)
+        retry = getattr(defn, "retry", None)
+        breaker = getattr(defn, "circuit_breaker", None)
+
+        async def attempt() -> Any:
+            if timeout is not None:
+                return await timeout.execute(call)
+            return await call()
+
+        async def _on_retry(attempt_num: int, error: Exception, delay: float) -> None:
+            hctx.retry_count = attempt_num
+            hctx.error = error
+            try:
+                await self.dispatch_hook("on_retry", hctx)
+            except Exception:
+                logger.exception("on_retry hook failed")
+
+        async def with_retry_and_timeout() -> Any:
+            if retry is not None:
+                return await retry.execute(attempt, on_retry=_on_retry)
+            return await attempt()
+
+        if breaker is not None:
+            return await breaker.execute(with_retry_and_timeout)
+        return await with_retry_and_timeout()
 
     def _add_endpoint_route(self, path: str, defn: Any, endpoint: Callable[..., Any]) -> None:
         """Register an endpoint route with a resolved request body type.
@@ -712,7 +771,7 @@ class App:
         tools = get_tools()
         if name not in tools:
             raise KeyError(name)
-        _defn, func = tools[name]
+        defn, func = tools[name]
 
         hctx = hook_context_for(
             ctx,
