@@ -206,6 +206,18 @@ adapter = LangGraphAdapter(graph, stream_mode="updates", checkpoint_nodes=["rese
 | `done` | Stream completed | `{}` |
 | `error` | Stream failed | `{error}` |
 
+## Stream Modes
+
+Pass `stream_mode` to `LangGraphAdapter(...)` or `.with_stream_mode(...)`:
+
+| Mode | Description |
+|------|-------------|
+| `"values"` | Emits full graph state after each step (default). |
+| `"updates"` | Emits per-node state updates with `node_start`, `node_end`, and `checkpoint` events. |
+| `"messages"` | Streams LLM message chunks as `token` events (`{content, node}`), emits `node_start`/`node_end` when `metadata["langgraph_node"]` changes, and maps `tool_call_chunks` to `tool_call` events. |
+| `"debug"` | Emits raw LangGraph debug events. |
+| `list[str]` (e.g., `["messages", "updates"]`) | Combines multiple LangGraph stream modes in one stream—for example, token streaming and checkpoints together. |
+
 ## Checkpoint State
 
 The adapter persists:
