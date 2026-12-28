@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import time
 import uuid
 import warnings
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -28,6 +29,9 @@ from fastagentic.hooks.dispatch import (
     overridden_events,
     warn_undispatched,
 )
+from fastagentic.reliability.circuit_breaker import CircuitOpenError
+from fastagentic.reliability.retry import RetryExhausted
+from fastagentic.reliability.timeout import TimeoutExceeded
 
 if TYPE_CHECKING:
     from fastagentic.hooks.base import Hook
@@ -462,13 +466,10 @@ class App:
         self._warn_framework_hooks(path, runnable)
 
         if defn.stream:
-            # Streaming endpoint returns SSE
+            # Streaming endpoint returns SSE (applies timeout and circuit breaker only; no retry)
             async def stream_endpoint(
                 request: Request,
                 body: defn.input_model if defn.input_model else dict,  # type: ignore
-                _func: Callable[..., Any] = func,
-                _runnable: Any = runnable,
-                _defn: Any = defn,
             ) -> Response:
                 run_id = str(uuid.uuid4())
                 ctx = self._create_context(run_id, path, request)
@@ -480,14 +481,60 @@ class App:
                     return self._rejected_response(e)
                 _body = hctx.request
 
-                async def event_generator() -> AsyncIterator[dict[str, Any]]:
+                breaker = defn.circuit_breaker
+                if breaker is not None:
                     try:
-                        if _runnable and hasattr(_runnable, "stream"):
-                            async for event in _runnable.stream(_body, ctx):
+                        await breaker._before_call()
+                    except CircuitOpenError as e:
+                        hctx.error = e
+                        try:
+                            await self.dispatch_hook("on_error", hctx)
+                        except Exception:
+                            logger.exception("on_error hook failed")
+                        return self._reliability_error_response(e)
+
+                async def event_generator() -> AsyncIterator[dict[str, Any]]:
+                    deadline = (
+                        time.monotonic() + defn.timeout.total_seconds
+                        if defn.timeout is not None
+                        else None
+                    )
+                    succeeded = False
+                    stream_iter: AsyncIterator[Any] | None = None
+                    try:
+                        if runnable and hasattr(runnable, "stream"):
+                            stream_iter = runnable.stream(_body, ctx).__aiter__()
+                            while True:
+                                try:
+                                    if deadline is not None:
+                                        remaining = deadline - time.monotonic()
+                                        if remaining <= 0:
+                                            raise TimeoutExceeded(
+                                                f"Operation timed out after {defn.timeout.total_ms}ms",
+                                                timeout_ms=defn.timeout.total_ms,
+                                            )
+                                        event = await asyncio.wait_for(
+                                            stream_iter.__anext__(), timeout=remaining
+                                        )
+                                    else:
+                                        event = await stream_iter.__anext__()
+                                except asyncio.TimeoutError as exc:
+                                    raise TimeoutExceeded(
+                                        f"Operation timed out after {defn.timeout.total_ms}ms",
+                                        timeout_ms=defn.timeout.total_ms,
+                                    ) from exc
+                                except StopAsyncIteration:
+                                    break
                                 yield {"event": event.type.value, "data": event.model_dump_json()}
                         else:
-                            # Run the function directly
-                            result = await _func(_body, ctx=ctx)
+
+                            async def _run_stream_fn() -> Any:
+                                return await func(_body, ctx=ctx)
+
+                            if defn.timeout is not None:
+                                result = await defn.timeout.execute(_run_stream_fn)
+                            else:
+                                result = await _run_stream_fn()
                             hctx.response = result
                             await self.dispatch_hook("on_response", hctx)
                             result = hctx.response
@@ -499,11 +546,19 @@ class App:
                                     else str(result)
                                 ),
                             }
+                        succeeded = True
                     except HookRejectedError as e:
                         yield {
                             "event": "error",
                             "data": f"Rejected by hook ({e.event}): {e.reason}",
                         }
+                    except TimeoutExceeded as e:
+                        hctx.error = e
+                        try:
+                            await self.dispatch_hook("on_error", hctx)
+                        except Exception:
+                            logger.exception("on_error hook failed")
+                        yield {"event": "error", "data": e.message}
                     except Exception as e:
                         logger.exception("Error in stream endpoint", error=str(e))
                         hctx.error = e
@@ -512,6 +567,14 @@ class App:
                         except Exception:
                             logger.exception("on_error hook failed")
                         yield {"event": "error", "data": "Internal server error"}
+                    finally:
+                        if stream_iter is not None and hasattr(stream_iter, "aclose"):
+                            await stream_iter.aclose()
+                        if breaker is not None:
+                            if succeeded:
+                                await breaker._record_success()
+                            else:
+                                await breaker._record_failure()
 
                 return EventSourceResponse(event_generator())
 
@@ -521,20 +584,37 @@ class App:
             async def invoke_endpoint(
                 request: Request,
                 body: defn.input_model if defn.input_model else dict,  # type: ignore
-                _func: Callable[..., Any] = func,
-                _runnable: Any = runnable,
-                _defn: Any = defn,
             ) -> Response:
                 run_id = str(uuid.uuid4())
                 ctx = self._create_context(run_id, path, request)
                 hctx = hook_context_for(ctx, request=body)
 
+                async def _call_once() -> Any:
+                    if runnable and hasattr(runnable, "invoke"):
+                        return await runnable.invoke(hctx.request, ctx)
+                    return await func(hctx.request, ctx=ctx)
+
+                async def _call_with_timeout() -> Any:
+                    if defn.timeout is not None:
+                        return await defn.timeout.execute(_call_once)
+                    return await _call_once()
+
+                async def _on_retry(attempt: int, exc: Exception) -> None:
+                    hctx.retry_count = attempt
+                    hctx.error = exc
+                    await self.dispatch_hook("on_retry", hctx)
+
+                async def _call_with_retry() -> Any:
+                    if defn.retry is not None:
+                        return await defn.retry.execute(_call_with_timeout, on_retry=_on_retry)
+                    return await _call_with_timeout()
+
                 try:
                     await self.dispatch_hook("on_request", hctx)
-                    if _runnable and hasattr(_runnable, "invoke"):
-                        result = await _runnable.invoke(hctx.request, ctx)
+                    if defn.circuit_breaker is not None:
+                        result = await defn.circuit_breaker.execute(_call_with_retry)
                     else:
-                        result = await _func(hctx.request, ctx=ctx)
+                        result = await _call_with_retry()
 
                     hctx.response = result
                     await self.dispatch_hook("on_response", hctx)
@@ -545,6 +625,13 @@ class App:
                     return JSONResponse(content={"result": result})
                 except HookRejectedError as e:
                     return self._rejected_response(e)
+                except (TimeoutExceeded, CircuitOpenError, RetryExhausted) as e:
+                    hctx.error = e
+                    try:
+                        await self.dispatch_hook("on_error", hctx)
+                    except Exception:
+                        logger.exception("on_error hook failed")
+                    return self._reliability_error_response(e)
                 except Exception as e:
                     logger.exception("Error in endpoint", error=str(e))
                     hctx.error = e
@@ -581,6 +668,22 @@ class App:
                 "message": error.reason,
             },
         )
+
+    @staticmethod
+    def _reliability_error_response(
+        error: TimeoutExceeded | CircuitOpenError | RetryExhausted,
+    ) -> JSONResponse:
+        """Map reliability errors to their endpoint HTTP responses."""
+        if isinstance(error, TimeoutExceeded):
+            status_code = 504
+        elif isinstance(error, CircuitOpenError):
+            status_code = 503
+        else:
+            status_code = 502
+        content: dict[str, Any] = {"error": error.message}
+        if isinstance(error, RetryExhausted) and error.attempts is not None:
+            content["attempts"] = error.attempts
+        return JSONResponse(status_code=status_code, content=content)
 
     def _warn_framework_hooks(self, path: str, runnable: Any) -> None:
         """Warn when LLM or node hooks cannot run for an endpoint's runnable.

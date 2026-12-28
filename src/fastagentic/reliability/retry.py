@@ -120,6 +120,7 @@ class RetryPolicy:
         self,
         func: Callable[..., T],
         *args: Any,
+        on_retry: Callable[[int, Exception], Any] | None = None,
         **kwargs: Any,
     ) -> T:
         """Execute a function with retry logic.
@@ -127,13 +128,15 @@ class RetryPolicy:
         Args:
             func: The async function to execute
             *args: Positional arguments for the function
+            on_retry: Optional callback invoked with ``(attempt, error)`` before
+                each retry sleep (may be async)
             **kwargs: Keyword arguments for the function
 
         Returns:
             The function's return value
 
         Raises:
-            RetryError: If all attempts are exhausted
+            RetryExhausted: If all attempts are exhausted
         """
         last_error: Exception | None = None
 
@@ -152,6 +155,11 @@ class RetryPolicy:
 
                 if not self.should_retry(e):
                     raise
+
+                if on_retry is not None:
+                    hook_res = on_retry(attempt, e)
+                    if inspect.isawaitable(hook_res):
+                        await hook_res
 
                 delay = self.get_delay(attempt)
                 await asyncio.sleep(delay)

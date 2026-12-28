@@ -119,6 +119,37 @@ class CircuitBreaker:
         # HALF_OPEN - allow limited requests
         return True
 
+    async def _before_call(self) -> None:
+        """Check whether a call is permitted and transition OPEN -> HALF_OPEN if due."""
+        async with self._lock:
+            if not self._can_attempt():
+                raise CircuitOpenError(
+                    "Circuit is open",
+                    reset_time=self._last_failure_time,
+                )
+
+            if self._state == CircuitState.OPEN:
+                self._state = CircuitState.HALF_OPEN
+                self._half_open_successes = 0
+
+    async def _record_success(self) -> None:
+        """Record a successful call and close the circuit once recovery threshold is met."""
+        async with self._lock:
+            if self._state == CircuitState.HALF_OPEN:
+                self._half_open_successes += 1
+                if self._should_close():
+                    self._state = CircuitState.CLOSED
+                    self._failures.clear()
+
+    async def _record_failure(self) -> None:
+        """Record a failed call and open/reopen the circuit when appropriate."""
+        async with self._lock:
+            self._failures.append(time.time())
+            self._last_failure_time = time.time()
+
+            if self._state == CircuitState.HALF_OPEN or self._should_open():
+                self._state = CircuitState.OPEN
+
     async def execute(
         self,
         func: Callable[..., T],
@@ -138,17 +169,7 @@ class CircuitBreaker:
         Raises:
             CircuitOpenError: If the circuit is open
         """
-        async with self._lock:
-            if not self._can_attempt():
-                raise CircuitOpenError(
-                    "Circuit is open",
-                    reset_time=self._last_failure_time,
-                )
-
-            # Transition to half-open if coming from open
-            if self._state == CircuitState.OPEN:
-                self._state = CircuitState.HALF_OPEN
-                self._half_open_successes = 0
+        await self._before_call()
 
         try:
             if inspect.iscoroutinefunction(func):
@@ -156,28 +177,11 @@ class CircuitBreaker:
             else:
                 result = func(*args, **kwargs)
 
-            # Success - handle state transitions
-            async with self._lock:
-                if self._state == CircuitState.HALF_OPEN:
-                    self._half_open_successes += 1
-                    if self._should_close():
-                        self._state = CircuitState.CLOSED
-                        self._failures.clear()
-
+            await self._record_success()
             return result
 
         except Exception:
-            # Failure - record and possibly open circuit
-            async with self._lock:
-                self._failures.append(time.time())
-                self._last_failure_time = time.time()
-
-                if self._state == CircuitState.HALF_OPEN:
-                    # Any failure in half-open returns to open
-                    self._state = CircuitState.OPEN
-                elif self._should_open():
-                    self._state = CircuitState.OPEN
-
+            await self._record_failure()
             raise
 
     async def async_reset(self) -> None:

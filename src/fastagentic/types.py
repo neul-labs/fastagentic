@@ -4,7 +4,11 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from fastagentic.reliability.circuit_breaker import CircuitBreaker
+from fastagentic.reliability.retry import RetryPolicy
+from fastagentic.reliability.timeout import Timeout
 
 T = TypeVar("T")
 AsyncCallable = Callable[..., Any]
@@ -78,6 +82,8 @@ class PromptDefinition(BaseModel):
 class EndpointDefinition(BaseModel):
     """Definition of an agent endpoint."""
 
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     path: str
     name: str
     description: str = ""
@@ -88,6 +94,9 @@ class EndpointDefinition(BaseModel):
     mcp_tool: str | None = None
     a2a_skill: str | None = None
     scopes: list[str] = Field(default_factory=list)
+    retry: RetryPolicy | None = None
+    timeout: Timeout | None = None
+    circuit_breaker: CircuitBreaker | None = None
 
 
 class MCPCapabilities(BaseModel):
