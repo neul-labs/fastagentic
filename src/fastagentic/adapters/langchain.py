@@ -9,12 +9,44 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
+from pydantic import BaseModel
+
 from fastagentic.adapters._langchain_hooks import hook_callbacks
 from fastagentic.adapters.base import AdapterContext, BaseAdapter
 from fastagentic.types import StreamEvent, StreamEventType
 
 if TYPE_CHECKING:
     from langchain_core.runnables import Runnable
+
+
+def _checkpoint_result(result: Any) -> Any:
+    """Serialize the final checkpoint without changing the runnable's return value."""
+    if isinstance(result, dict):
+        return result
+
+    # LangChain is optional. Its messages are also Pydantic models.
+    try:
+        from langchain_core.messages import BaseMessage
+    except ImportError:
+        pass
+    else:
+        if isinstance(result, BaseMessage):
+            content = result.content
+            text = content if isinstance(content, str) else getattr(result, "text", None)
+            if not isinstance(text, str) and callable(text):
+                text = text()
+            if isinstance(text, str):
+                return {"output": text, "type": result.type}
+            return {"output": str(result)}
+
+    if isinstance(result, BaseModel):
+        try:
+            return result.model_dump(mode="json")
+        except ValueError:
+            # Keep the previous fallback if the model can't be serialized to JSON.
+            pass
+
+    return {"output": str(result)}
 
 
 class LangChainAdapter(BaseAdapter):
@@ -104,9 +136,7 @@ class LangChainAdapter(BaseAdapter):
         await self.on_checkpoint(
             {
                 "state": {"completed": True},
-                "context": {
-                    "result": result if isinstance(result, dict) else {"output": str(result)}
-                },
+                "context": {"result": _checkpoint_result(result)},
             },
             adapter_ctx,
         )
