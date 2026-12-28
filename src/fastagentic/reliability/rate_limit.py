@@ -48,7 +48,10 @@ class RateLimit:
             by="user",  # or "tenant", "ip", "global"
         )
 
-        app = App(rate_limit=rate_limit)
+        @agent_endpoint(path="/analyze")
+        async def analyze(text: str, user_id: str) -> str:
+            await rate_limit.check_request(user_id)
+            return await call_llm(text)
     """
 
     rpm: int | None = None  # Requests per minute
