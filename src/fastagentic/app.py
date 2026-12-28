@@ -149,6 +149,7 @@ class App:
         self._memory = memory
         self._session_memory = session_memory
         self._durable_store: Any = None  # Will be initialized on startup
+        self._db_engine: Any = None  # Set on startup for PostgreSQL stores
         self._instance_id = _instance_id or self._generate_instance_id()
         self._shutdown_event = asyncio.Event()
 
@@ -245,8 +246,7 @@ class App:
             if hasattr(hook, "on_shutdown"):
                 await hook.on_shutdown(self)
 
-        if self._durable_store:
-            await self._close_durable_store()
+        await self._close_durable_store()
 
     async def _init_durable_store(self) -> None:
         """Initialize the durable store connection with pooling."""
@@ -310,7 +310,7 @@ class App:
         """Close the durable store connection."""
         if self._durable_store:
             await self._durable_store.close()
-        if hasattr(self, "_db_engine") and self._db_engine:
+        if self._db_engine:
             await self._db_engine.dispose()
 
     def _register_health_routes(self) -> None:
@@ -330,7 +330,9 @@ class App:
             # Check dependencies
             checks = {"app": True}
             if self.config.durable_store:
-                checks["durable_store"] = self._durable_store is not None
+                checks["durable_store"] = (
+                    self._durable_store is not None or self._db_engine is not None
+                )
             return {
                 "ready": all(checks.values()),
                 "checks": checks,
