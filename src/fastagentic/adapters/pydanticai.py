@@ -29,7 +29,7 @@ class PydanticAIAdapter(BaseAdapter):
         from pydantic_ai import Agent
         from fastagentic.adapters.pydanticai import PydanticAIAdapter
 
-        agent = Agent("openai:gpt-4o", result_type=MyOutput)
+        agent = Agent("openai:gpt-4o", output_type=MyOutput)
         adapter = PydanticAIAdapter(agent)
 
         @agent_endpoint(path="/analyze", runnable=adapter, stream=True)
