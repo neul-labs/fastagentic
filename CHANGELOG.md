@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cancelling an A2A task now cancels its background coroutine and prevents late results or errors from overwriting the cancelled status (#49).
 - `RateLimit` now evicts idle/expired request and token buckets (including via a periodic sweep every 1,000 calls) and uses `time.monotonic()` instead of `time.time()` (#57).
 - The PydanticAI adapter examples now use `output_type` and `result.output` (#66).
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
