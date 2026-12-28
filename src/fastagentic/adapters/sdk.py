@@ -6,6 +6,7 @@ seamlessly with FastAgentic's deployment features.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
@@ -187,7 +188,7 @@ class SimpleAdapter(CommunityAdapter):
 
         import asyncio
 
-        if asyncio.iscoroutinefunction(self.invoke_fn):
+        if inspect.iscoroutinefunction(self.invoke_fn):
             return await self.invoke_fn(extracted_input)
         else:
             loop = asyncio.get_running_loop()
