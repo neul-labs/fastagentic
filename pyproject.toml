@@ -61,6 +61,9 @@ langgraph = ["langgraph>=0.2.0", "langchain-core>=0.3.0"]
 crewai = ["crewai>=0.86.0"]
 langchain = ["langchain>=0.3.0", "langchain-core>=0.3.0"]
 
+# Pricing data
+litellm = ["litellm>=1.55.0"]
+
 # Durability
 redis = ["redis>=5.2.0"]
 postgres = ["asyncpg>=0.30.0", "sqlalchemy>=2.0.0"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -57,9 +58,9 @@ class CircuitBreaker:
             reset_timeout_ms=30000,
         )
 
-        @agent_endpoint(path="/external", circuit_breaker=breaker)
-        async def call_external(input: Input) -> Output:
-            ...
+        @agent_endpoint(path="/external")
+        async def call_external(text: str) -> str:
+            return await breaker.execute(call_llm, text)
     """
 
     failure_threshold: int = 5
@@ -150,7 +151,7 @@ class CircuitBreaker:
                 self._half_open_successes = 0
 
         try:
-            if asyncio.iscoroutinefunction(func):
+            if inspect.iscoroutinefunction(func):
                 result = await func(*args, **kwargs)
             else:
                 result = func(*args, **kwargs)

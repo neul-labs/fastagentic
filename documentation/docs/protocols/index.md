@@ -80,7 +80,8 @@ By implementing both protocols, FastAgentic provides:
 ## Quick Start
 
 Creating an `App` registers the MCP schema (`GET /mcp/schema`) and the
-A2A agent card (`GET /.well-known/agent.json`) by default. To add MCP
+A2A agent card (`GET /.well-known/agent-card.json`, with legacy
+`GET /.well-known/agent.json` also supported) by default. To add MCP
 discovery and invocation routes and A2A task delegation routes, use
 the protocol configuration functions:
 
