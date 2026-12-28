@@ -77,6 +77,30 @@ DEFAULT_PRICING: dict[str, ModelPricing] = {
 }
 
 
+def _pricing_from_litellm(table: dict[str, Any]) -> dict[str, ModelPricing]:
+    """Convert LiteLLM's per-token table into per-1K ModelPricing entries.
+
+    Entries without an input or output price are skipped: they are mostly
+    embeddings, image models and aliases LiteLLM marks but does not price.
+    """
+    pricing: dict[str, ModelPricing] = {}
+    for model, entry in table.items():
+        if not isinstance(entry, dict):
+            continue
+        input_cost = entry.get("input_cost_per_token")
+        output_cost = entry.get("output_cost_per_token")
+        if input_cost is None and output_cost is None:
+            continue
+        cached_cost = entry.get("cache_read_input_token_cost")
+        pricing[model] = ModelPricing(
+            model,
+            (input_cost or 0.0) * 1000,
+            (output_cost or 0.0) * 1000,
+            None if cached_cost is None else cached_cost * 1000,
+        )
+    return pricing
+
+
 @dataclass
 class CostRecord:
     """Record of a single LLM call cost.
@@ -266,6 +290,43 @@ class CostTracker:
         self._pricing = {**DEFAULT_PRICING}
         if pricing:
             self._pricing.update({p.model: p for p in pricing.values()})
+
+    @classmethod
+    def from_litellm(
+        cls,
+        store: CostStore | None = None,
+        pricing: dict[str, ModelPricing] | None = None,
+    ) -> CostTracker:
+        """Build a tracker priced from the LiteLLM table instead of the built-ins.
+
+        LiteLLM ships a large, frequently updated price table. Reading it here means
+        a new model is priced the day LiteLLM knows it, rather than costing 0.0
+        because no built-in entry matches. Nothing is fetched: this is the static
+        table bundled with the installed package.
+
+        Args:
+            store: Storage backend for cost records
+            pricing: Custom pricing, merged on top so it wins over LiteLLM's figures
+
+        Returns:
+            A tracker whose prices come from ``litellm.model_cost``
+
+        Raises:
+            ImportError: When LiteLLM is not installed
+        """
+        try:
+            import litellm
+        except ImportError as exc:  # pragma: no cover - depends on the environment
+            raise ImportError(
+                "from_litellm() needs the LiteLLM price table. "
+                "Install it with: pip install 'fastagentic[litellm]'"
+            ) from exc
+
+        tracker = cls(store=store)
+        tracker._pricing = _pricing_from_litellm(getattr(litellm, "model_cost", {}))
+        if pricing:
+            tracker._pricing.update({p.model: p for p in pricing.values()})
+        return tracker
 
     def add_pricing(self, pricing: ModelPricing) -> None:
         """Add or update model pricing.
