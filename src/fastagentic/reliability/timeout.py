@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -42,9 +43,9 @@ class Timeout:
             checkpoint_ms=5000,   # 5 seconds for checkpoints
         )
 
-        @agent_endpoint(path="/analyze", timeout=timeout)
-        async def analyze(input: Input) -> Output:
-            ...
+        @agent_endpoint(path="/analyze")
+        async def analyze(text: str) -> str:
+            return await timeout.execute_llm_call(call_llm, text)
     """
 
     total_ms: int = 300000  # 5 minutes
@@ -97,14 +98,14 @@ class Timeout:
         timeout_seconds = timeout / 1000.0
 
         try:
-            if asyncio.iscoroutinefunction(func):
+            if inspect.iscoroutinefunction(func):
                 return await asyncio.wait_for(
                     func(*args, **kwargs),
                     timeout=timeout_seconds,
                 )
             else:
                 # For sync functions, run in executor with timeout
-                loop = asyncio.get_event_loop()
+                loop = asyncio.get_running_loop()
                 return await asyncio.wait_for(
                     loop.run_in_executor(None, lambda: func(*args, **kwargs)),
                     timeout=timeout_seconds,
