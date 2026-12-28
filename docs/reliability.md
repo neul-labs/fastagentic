@@ -1,529 +1,263 @@
 # Reliability Patterns
 
-FastAgentic provides lightweight reliability patterns for agent execution. These are intentionally simple—for advanced resilience, integrate with battle-tested libraries like [Tenacity](https://github.com/jd/tenacity), [CircuitBreaker](https://github.com/fabfuel/circuitbreaker), or use an LLM gateway like [Portkey](https://portkey.ai).
+FastAgentic provides lightweight helpers for retries, circuit breaking, timeouts, fallbacks and rate limiting. They are plain Python objects and decorators: you call them yourself inside an endpoint or tool.
 
-## Philosophy
+> **Planned:** passing retry, timeout and circuit breaker options to `@agent_endpoint` is tracked in [#80](https://github.com/neul-labs/fastagentic/issues/80). It is not supported yet.
 
-| Pattern | FastAgentic Builds | Consider Instead |
-|---------|-------------------|------------------|
-| **Retry** | Simple exponential backoff | Tenacity (complex policies) |
-| **Circuit Breaker** | Basic state machine | pybreaker, CircuitBreaker lib |
-| **Timeout** | Per-endpoint limits | Handled by async frameworks |
-| **Fallback** | Model chain configuration | Portkey, LiteLLM (advanced routing) |
-| **Rate Limiting** | Simple RPM/TPM counter | Redis-based, API gateways |
+In the examples, `call_llm` is a stub. Replace it with your real model call.
 
-FastAgentic's built-in patterns cover 80% of use cases. For the other 20%, plug in specialized tools.
-
----
-
-## Retry Policy
-
-Automatically retry failed LLM calls and tool executions.
-
-### Configuration
+## Retry
 
 ```python
 from fastagentic import agent_endpoint
-from fastagentic.reliability import RetryPolicy
+from fastagentic.reliability import RetryExhausted, RetryPolicy
 
-@agent_endpoint(
-    path="/analyze",
-    runnable=...,
-    retry=RetryPolicy(
-        max_attempts=3,
-        backoff="exponential",      # or "fixed", "linear"
-        initial_delay_ms=1000,      # 1 second
-        max_delay_ms=30000,         # 30 seconds cap
-        jitter=True,                # Add randomness to prevent thundering herd
-        retry_on=[
-            "rate_limit",           # Retry on rate limit errors
-            "timeout",              # Retry on timeouts
-            "server_error",         # Retry on 5xx errors
-        ],
-        # Don't retry these
-        no_retry_on=[
-            "invalid_input",        # Client errors
-            "auth_error",           # Auth failures
-        ],
-    ),
+policy = RetryPolicy(
+    max_attempts=3,
+    backoff="exponential",  # or "linear", "fixed"
+    initial_delay_ms=1000,
+    max_delay_ms=30000,
+    multiplier=2.0,
+    jitter=True,  # +/-25%
+    retry_on=["rate_limit", "timeout", "server_error"],
 )
-async def analyze(data: DataInput) -> AnalysisResult:
-    ...
+
+
+async def call_llm(text: str) -> str:
+    return f"analysis of {text}"  # stub
+
+
+@agent_endpoint(path="/analyze")
+async def analyze(text: str) -> str:
+    try:
+        return await policy.execute(call_llm, text)
+    except RetryExhausted as e:
+        return f"failed after {e.attempts} attempts: {e.last_error}"
 ```
 
-### Backoff Strategies
+`retry_on` entries are matched against the error's message and class name. Errors that match none are re-raised at once, except on the last attempt, where any error is wrapped in `RetryExhausted`.
 
-| Strategy | Formula | Use Case |
-|----------|---------|----------|
-| `fixed` | `delay = initial_delay` | Predictable retry timing |
-| `linear` | `delay = initial_delay * attempt` | Gradual increase |
-| `exponential` | `delay = initial_delay * 2^attempt` | API rate limits (recommended) |
+| Backoff | Delay before the next attempt |
+|---------|-------------------------------|
+| `fixed` | `initial_delay` |
+| `linear` | `initial_delay * attempt` |
+| `exponential` | `initial_delay * multiplier^(attempt - 1)` |
 
-### Jitter
-
-Jitter adds randomness to prevent multiple clients retrying simultaneously:
+The decorator form suits a tool. Apply it to an inner function, because the wrapper does not keep the function's name or signature, which `@tool` reads.
 
 ```python
-# Without jitter: All clients retry at exactly 1s, 2s, 4s...
-# With jitter: Client A at 1.2s, Client B at 0.9s, Client C at 1.1s...
+from fastagentic import tool
+from fastagentic.reliability import with_retry
 
-RetryPolicy(
-    backoff="exponential",
-    jitter=True,           # ±25% randomness
-    jitter_factor=0.25,    # Customize jitter range
-)
+
+@with_retry(max_attempts=3, initial_delay_ms=500)
+async def call_llm(text: str) -> str:
+    return f"summary of {text}"  # stub
+
+
+@tool
+async def summarize(text: str) -> str:
+    """Summarize text."""
+    return await call_llm(text)
 ```
-
-### Retry Context in Hooks
-
-```python
-from fastagentic.hooks import hook, HookContext
-
-@hook("on_retry")
-async def log_retry(ctx: HookContext):
-    print(f"Retry attempt {ctx.retry_count}/{ctx.max_retries}")
-    print(f"Error: {ctx.error}")
-    print(f"Next delay: {ctx.next_delay_ms}ms")
-
-    # Optionally modify retry behavior
-    if ctx.retry_count > 2:
-        # Switch to cheaper model on repeated failures
-        ctx.metadata["model_override"] = "gpt-3.5-turbo"
-```
-
-### Retry Metrics
-
-FastAgentic exposes retry metrics:
-
-```
-fastagentic_retries_total{endpoint="/analyze", attempt="1"} 150
-fastagentic_retries_total{endpoint="/analyze", attempt="2"} 23
-fastagentic_retries_total{endpoint="/analyze", attempt="3"} 5
-fastagentic_retry_exhausted_total{endpoint="/analyze"} 2
-```
-
----
 
 ## Circuit Breaker
 
-Prevent cascading failures by stopping calls to failing services.
-
-### Configuration
+Create the breaker once, at module level, so that its state is shared between requests. For several dependencies, keep a dict.
 
 ```python
 from fastagentic import agent_endpoint
-from fastagentic.reliability import CircuitBreaker
+from fastagentic.reliability import CircuitBreaker, CircuitOpenError
 
-@agent_endpoint(
-    path="/external-api",
-    runnable=...,
-    circuit_breaker=CircuitBreaker(
-        # Failure threshold to open circuit
-        failure_threshold=5,        # Open after 5 failures
-        failure_window_ms=60000,    # Within 60 seconds
-
-        # Recovery
-        reset_timeout_ms=30000,     # Try again after 30 seconds
-        half_open_requests=2,       # Allow 2 test requests in half-open
-
-        # Success threshold to close
-        success_threshold=3,        # Close after 3 successes in half-open
-
-        # What counts as failure
-        failure_on=[
-            "timeout",
-            "server_error",
-            "connection_error",
-        ],
+breakers = {
+    "openai": CircuitBreaker(
+        failure_threshold=5,
+        failure_window_ms=60000,
+        reset_timeout_ms=30000,
+        half_open_requests=2,  # successes needed to close again
     ),
-)
-async def call_external(request: Request) -> Response:
-    ...
-```
+    "database": CircuitBreaker(failure_threshold=10),
+}
 
-### Circuit States
 
-```
-     ┌──────────────────────────────────────────────────┐
-     │                                                   │
-     ▼                                                   │
-┌─────────┐  failure_threshold  ┌─────────┐             │
-│ CLOSED  │ ──────────────────► │  OPEN   │             │
-└────┬────┘                     └────┬────┘             │
-     │                               │                   │
-     │ success                       │ reset_timeout     │
-     │                               ▼                   │
-     │                         ┌───────────┐            │
-     │                         │ HALF-OPEN │            │
-     │                         └─────┬─────┘            │
-     │                               │                   │
-     │      success_threshold        │ failure          │
-     └───────────────────────────────┴───────────────────┘
+async def call_llm(text: str) -> str:
+    return f"answer to {text}"  # stub
+
+
+@agent_endpoint(path="/external-api")
+async def call_external(text: str) -> str:
+    try:
+        return await breakers["openai"].execute(call_llm, text)
+    except CircuitOpenError:
+        return "service unavailable, try again later"
 ```
 
 | State | Behavior |
 |-------|----------|
-| **CLOSED** | Normal operation, requests pass through |
-| **OPEN** | Requests fail immediately, no calls made |
-| **HALF-OPEN** | Limited test requests allowed |
+| `CLOSED` | Requests pass through |
+| `OPEN` | Requests fail immediately until `reset_timeout_ms` has passed since the last failure |
+| `HALF_OPEN` | Requests pass through; one failure reopens, `half_open_requests` successes close |
 
-### Circuit Breaker Response
-
-When circuit is open:
+Every exception raised by the wrapped call counts as a failure. There is also a decorator, `with_circuit_breaker`:
 
 ```python
-from fastagentic.reliability import CircuitOpenError
+from fastagentic.reliability import with_circuit_breaker
 
-try:
-    result = await call_external(request)
-except CircuitOpenError as e:
-    # Circuit is open, fail fast
-    print(f"Circuit open since: {e.opened_at}")
-    print(f"Will retry at: {e.retry_after}")
 
-    # Return cached/fallback response
-    return cached_response
+@with_circuit_breaker(failure_threshold=5, reset_timeout_ms=30000)
+async def call_llm(text: str) -> str:
+    return text  # stub
 ```
-
-### Per-Dependency Circuits
-
-```python
-from fastagentic.reliability import CircuitBreakerRegistry
-
-# Shared circuit breaker registry
-circuits = CircuitBreakerRegistry()
-
-@agent_endpoint(
-    path="/multi-api",
-    runnable=...,
-    circuit_breakers={
-        "openai": CircuitBreaker(failure_threshold=5),
-        "anthropic": CircuitBreaker(failure_threshold=3),
-        "database": CircuitBreaker(failure_threshold=10),
-    },
-)
-async def multi_call(request: Request) -> Response:
-    ...
-```
-
-### Circuit Metrics
-
-```
-fastagentic_circuit_state{endpoint="/external-api", state="closed"} 1
-fastagentic_circuit_state{endpoint="/external-api", state="open"} 0
-fastagentic_circuit_failures_total{endpoint="/external-api"} 127
-fastagentic_circuit_opens_total{endpoint="/external-api"} 3
-```
-
----
 
 ## Timeout
 
-Enforce time limits on agent execution.
+```python
+from fastagentic import agent_endpoint
+from fastagentic.reliability import Timeout, TimeoutExceeded
 
-### Configuration
+timeout = Timeout(total_ms=300000, llm_call_ms=60000, tool_call_ms=30000, checkpoint_ms=5000)
+
+
+async def call_llm(text: str) -> str:
+    return f"analysis of {text}"  # stub
+
+
+@agent_endpoint(path="/analyze-with-timeout")
+async def analyze(text: str) -> str:
+    try:
+        return await timeout.execute_llm_call(call_llm, text)
+    except TimeoutExceeded as e:
+        return f"timed out after {e.timeout_ms}ms"
+```
+
+| Method | Limit used | Default |
+|--------|-----------|---------|
+| `execute` | `total_ms` | 300000 |
+| `execute_llm_call` | `llm_call_ms` | 60000 |
+| `execute_tool_call` | `tool_call_ms` | 30000 |
+| `execute_checkpoint` | `checkpoint_ms` | 5000 |
+
+Each limit applies only to the call you pass to that method. A synchronous function that times out keeps running in its thread. The decorator form is `with_timeout`:
+
+```python
+from fastagentic.reliability import with_timeout
+
+
+@with_timeout(timeout_ms=30000)
+async def call_llm(text: str) -> str:
+    return text  # stub
+```
+
+## Fallback
+
+`FallbackChain` passes each model name to your function as the `model` keyword argument.
 
 ```python
 from fastagentic import agent_endpoint
-from fastagentic.reliability import Timeout
-
-@agent_endpoint(
-    path="/analyze",
-    runnable=...,
-    timeout=Timeout(
-        total_ms=300000,            # 5 minutes total
-        llm_call_ms=60000,          # 1 minute per LLM call
-        tool_call_ms=30000,         # 30 seconds per tool
-        checkpoint_ms=5000,         # 5 seconds for checkpointing
-    ),
-)
-async def analyze(data: DataInput) -> AnalysisResult:
-    ...
-```
-
-### Timeout Levels
-
-| Level | Scope | Default |
-|-------|-------|---------|
-| `total_ms` | Entire request | 120000 (2 min) |
-| `llm_call_ms` | Single LLM API call | 60000 (1 min) |
-| `tool_call_ms` | Single tool execution | 30000 (30 sec) |
-| `checkpoint_ms` | Checkpoint save/load | 5000 (5 sec) |
-
-### Timeout Behavior
-
-```python
-from fastagentic.reliability import TimeoutError
-
-try:
-    result = await analyze(data)
-except TimeoutError as e:
-    print(f"Timeout after {e.elapsed_ms}ms")
-    print(f"Stage: {e.stage}")  # "llm_call", "tool_call", "total"
-
-    # If durable, can resume later
-    if e.run_id:
-        print(f"Resume with: POST /runs/{e.run_id}/resume")
-```
-
-### Graceful Timeout with Checkpoints
-
-```python
-@agent_endpoint(
-    path="/long-task",
-    runnable=...,
-    durable=True,
-    timeout=Timeout(
-        total_ms=60000,
-        # On timeout, save checkpoint instead of failing
-        on_timeout="checkpoint",  # or "fail", "warn"
-    ),
-)
-async def long_task(input: Input) -> Output:
-    ...
-```
-
----
-
-## Fallback Chains
-
-Automatically fall back to alternative models or strategies.
-
-### Model Fallback
-
-```python
-from fastagentic import App
 from fastagentic.reliability import FallbackChain
 
-app = App(
-    title="My Agent",
-    # Global fallback chain
-    model_fallback=FallbackChain(
-        primary="gpt-4o",
-        fallbacks=[
-            {"model": "gpt-4o-mini", "on": ["rate_limit", "timeout"]},
-            {"model": "gpt-3.5-turbo", "on": ["rate_limit", "timeout", "server_error"]},
-        ],
-        # Cost tracking across fallbacks
-        track_fallback_costs=True,
-    ),
+chain = FallbackChain(
+    primary="gpt-4o",
+    fallbacks=[
+        {"model": "gpt-4o-mini", "on": ["rate_limit", "timeout"]},
+        {"model": "gpt-3.5-turbo", "on": ["server_error"]},
+    ],
 )
+
+
+async def call_llm(text: str, model: str) -> str:
+    return f"{model}: {text}"  # stub
+
+
+@agent_endpoint(path="/critical")
+async def critical_task(text: str) -> str:
+    return await chain.execute_with_fallback(call_llm, text)
 ```
 
-### Per-Endpoint Fallback
+Models are tried in order. An error moves on to the next one if it matches any entry's `on` list.
+
+`StrategyFallback` does the same with different functions:
 
 ```python
-@agent_endpoint(
-    path="/critical",
-    runnable=...,
-    fallback=FallbackChain(
-        primary="claude-3-opus",
-        fallbacks=[
-            {"model": "claude-3-sonnet", "on": ["rate_limit"]},
-            {"model": "gpt-4o", "on": ["rate_limit", "timeout"]},  # Cross-provider
-        ],
-    ),
+from fastagentic import agent_endpoint
+from fastagentic.reliability import StrategyFallback, with_timeout
+
+
+@with_timeout(timeout_ms=30000)
+async def full_agent(text: str) -> str:
+    return f"full: {text}"  # stub
+
+
+async def cached_lookup(text: str) -> str:
+    return f"cached: {text}"  # stub
+
+
+strategies = StrategyFallback(
+    strategies=[
+        {"name": "full", "func": full_agent},
+        {"name": "cache", "func": cached_lookup},
+    ]
 )
-async def critical_task(input: Input) -> Output:
-    ...
+
+
+@agent_endpoint(path="/flexible")
+async def flexible_task(text: str) -> str:
+    return await strategies.execute(text)
 ```
-
-### Strategy Fallback
-
-```python
-from fastagentic.reliability import StrategyFallback
-
-@agent_endpoint(
-    path="/flexible",
-    runnable=...,
-    fallback=StrategyFallback(
-        strategies=[
-            # Try full agent first
-            {"runnable": full_agent, "timeout_ms": 30000},
-            # Fall back to simpler chain
-            {"runnable": simple_chain, "timeout_ms": 10000},
-            # Last resort: cached response
-            {"runnable": cached_lookup, "timeout_ms": 1000},
-        ],
-    ),
-)
-async def flexible_task(input: Input) -> Output:
-    ...
-```
-
-### Fallback Metrics
-
-```
-fastagentic_fallback_triggered_total{endpoint="/critical", from="claude-3-opus", to="gpt-4o"} 15
-fastagentic_fallback_success_total{endpoint="/critical", model="gpt-4o"} 14
-fastagentic_fallback_exhausted_total{endpoint="/critical"} 1
-```
-
----
 
 ## Rate Limiting
 
-Simple rate limiting for agent endpoints.
-
-### Configuration
+`RateLimit` keeps counts in memory, so each process has its own limits.
 
 ```python
-from fastagentic import App
-from fastagentic.reliability import RateLimiter
+from fastagentic import agent_endpoint
+from fastagentic.reliability import RateLimit, RateLimitExceeded
 
-app = App(
-    title="My Agent",
-    rate_limiter=RateLimiter(
-        # Global limits
-        requests_per_minute=100,
-        tokens_per_minute=100000,
+limiter = RateLimit(rpm=10, tpm=10000, by="user")  # or "tenant", "ip", "global"
 
-        # Per-user limits (if authenticated)
-        per_user_rpm=10,
-        per_user_tpm=10000,
 
-        # Per-tenant limits
-        per_tenant_rpm=50,
-        per_tenant_tpm=50000,
+async def call_llm(text: str) -> str:
+    return f"result for {text}"  # stub
 
-        # Behavior when limited
-        on_limit="reject",  # or "queue", "delay"
-    ),
-)
+
+@agent_endpoint(path="/expensive")
+async def expensive_task(text: str, user_id: str) -> str:
+    # In production, take the identifier from the authenticated user, not the input
+    try:
+        await limiter.check_request(user_id)
+        await limiter.check_tokens(len(text) // 4, user_id)  # rough estimate
+    except RateLimitExceeded as e:
+        return f"limit {e.limit} reached, retry in {e.retry_after:.0f}s"
+    return await call_llm(text)
 ```
-
-### Per-Endpoint Limits
-
-```python
-@agent_endpoint(
-    path="/expensive",
-    runnable=...,
-    rate_limit={
-        "requests_per_minute": 10,
-        "tokens_per_minute": 50000,
-    },
-)
-async def expensive_task(input: Input) -> Output:
-    ...
-```
-
-### Rate Limit Response
-
-```python
-from fastagentic.reliability import RateLimitError
-
-try:
-    result = await expensive_task(input)
-except RateLimitError as e:
-    print(f"Rate limited: {e.limit_type}")  # "rpm", "tpm"
-    print(f"Retry after: {e.retry_after_ms}ms")
-    print(f"Current usage: {e.current}/{e.limit}")
-```
-
-### Rate Limit Headers
-
-FastAgentic returns standard rate limit headers:
-
-```
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 23
-X-RateLimit-Reset: 1699876543
-Retry-After: 45
-```
-
----
 
 ## Combining Patterns
 
-Patterns can be combined:
+Wrap from the inside out: timeout each attempt, retry it, count the final failure in the breaker, and check the rate limit first.
 
 ```python
-@agent_endpoint(
-    path="/resilient",
-    runnable=...,
+from fastagentic import agent_endpoint
+from fastagentic.reliability import CircuitBreaker, RateLimit, RetryPolicy, Timeout
 
-    # Retry on transient failures
-    retry=RetryPolicy(
-        max_attempts=3,
-        backoff="exponential",
-        retry_on=["rate_limit", "timeout"],
-    ),
+limiter = RateLimit(rpm=50)
+breaker = CircuitBreaker(failure_threshold=5, reset_timeout_ms=30000)
+policy = RetryPolicy(max_attempts=3, retry_on=["rate_limit", "timeout"])
+timeout = Timeout(llm_call_ms=30000)
 
-    # Circuit breaker for downstream protection
-    circuit_breaker=CircuitBreaker(
-        failure_threshold=5,
-        reset_timeout_ms=30000,
-    ),
 
-    # Timeout to prevent runaway execution
-    timeout=Timeout(
-        total_ms=120000,
-        llm_call_ms=30000,
-    ),
+async def call_llm(text: str) -> str:
+    return f"result for {text}"  # stub
 
-    # Fallback when primary fails
-    fallback=FallbackChain(
-        primary="gpt-4o",
-        fallbacks=[{"model": "gpt-4o-mini", "on": ["rate_limit"]}],
-    ),
 
-    # Rate limiting
-    rate_limit={"requests_per_minute": 50},
-)
-async def resilient_task(input: Input) -> Output:
-    ...
+async def attempt(text: str) -> str:
+    return await timeout.execute_llm_call(call_llm, text)
+
+
+@agent_endpoint(path="/resilient")
+async def resilient_task(text: str) -> str:
+    await limiter.check_request()
+    return await breaker.execute(policy.execute, attempt, text)
 ```
-
-### Execution Order
-
-```
-Request
-   │
-   ▼
-┌─────────────┐
-│ Rate Limit  │ ─── Reject if over limit
-└──────┬──────┘
-       │
-       ▼
-┌─────────────┐
-│   Timeout   │ ─── Start timer
-└──────┬──────┘
-       │
-       ▼
-┌─────────────┐
-│Circuit Break│ ─── Fail fast if open
-└──────┬──────┘
-       │
-       ▼
-┌─────────────┐
-│   Execute   │ ─── Run agent
-└──────┬──────┘
-       │
-   ┌───┴───┐
-   │Success│
-   └───┬───┘
-       │
-       ▼
-   Response
-
-   │Failure│
-   └───┬───┘
-       │
-       ▼
-┌─────────────┐
-│   Retry?    │ ─── If retries remain
-└──────┬──────┘
-       │
-       ▼
-┌─────────────┐
-│  Fallback?  │ ─── If fallback configured
-└──────┬──────┘
-       │
-       ▼
-   Error Response
-```
-
----
 
 ## When to Use External Tools
 
@@ -539,29 +273,20 @@ FastAgentic's built-in patterns are intentionally simple. Use external tools whe
 
 ### Portkey Integration Example
 
+`PortkeyIntegration` supplies a hook that builds Portkey headers before an LLM call and stores them in `ctx.metadata["portkey_headers"]`. Your LLM client must send them. It needs `pip install portkey-ai`, and `on_llm_start` is dispatched only for LangChain and LangGraph adapters or through `dispatch_llm_call`.
+
 ```python
 from fastagentic import App
-from fastagentic.integrations.portkey import PortkeyGateway
+from fastagentic.integrations.portkey import PortkeyIntegration
 
-app = App(
-    title="My Agent",
-    # Use Portkey for advanced LLM routing
-    llm_gateway=PortkeyGateway(
-        api_key="...",
-        # Portkey handles: retries, fallbacks, caching, load balancing
-        config={
-            "retry": {"attempts": 3, "on_status_codes": [429, 500, 502, 503]},
-            "cache": {"mode": "semantic", "max_age": 3600},
-            "loadbalance": {"strategy": "round-robin"},
-        },
-    ),
-)
+portkey = PortkeyIntegration(api_key="...", config_id="your-config-id")
+app = App(title="My Agent", hooks=portkey.get_hooks())
 ```
 
 ---
 
 ## Next Steps
 
-- [Hooks Architecture](hooks.md) — Intercept retry/circuit events
+- [Hooks Architecture](hooks.md) — Intercept requests and LLM calls
 - [Integrations](integrations/index.md) — Portkey, LiteLLM setup
-- [Observability](operations/observability/index.md) — Monitor reliability metrics
+- [Observability](operations/observability/index.md) — Monitor your application

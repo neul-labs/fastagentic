@@ -7,6 +7,7 @@ like Claude Desktop, VS Code extensions, etc.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import sys
 from dataclasses import dataclass, field
@@ -93,7 +94,7 @@ class MCPStdioTransport:
 
     async def _read_message(self) -> MCPMessage | None:
         """Read a JSON-RPC message from stdin."""
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         try:
             # Read line from stdin (blocking, run in executor)
@@ -118,7 +119,7 @@ class MCPStdioTransport:
 
     async def _send_message(self, message: MCPMessage) -> None:
         """Send a JSON-RPC message to stdout."""
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         line = json.dumps(message.to_dict()) + "\n"
         await loop.run_in_executor(None, lambda: sys.stdout.write(line))
         await loop.run_in_executor(None, sys.stdout.flush)
@@ -259,7 +260,7 @@ class MCPStdioTransport:
             return
 
         try:
-            if asyncio.iscoroutinefunction(resource_func):
+            if inspect.iscoroutinefunction(resource_func):
                 result = await resource_func()
             else:
                 result = resource_func()
@@ -312,7 +313,7 @@ class MCPStdioTransport:
         _, func = prompts[prompt_name]
 
         try:
-            if asyncio.iscoroutinefunction(func):
+            if inspect.iscoroutinefunction(func):
                 result = await func(**arguments)
             else:
                 result = func(**arguments)
