@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import re
 import uuid
 import warnings
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -253,7 +254,7 @@ class App:
         if not store_url:
             return
 
-        if store_url.startswith("redis://"):
+        if store_url.startswith(("redis://", "rediss://", "unix://")):
             try:
                 import redis.asyncio as redis
                 from redis.asyncio.connection import ConnectionPool
@@ -297,6 +298,13 @@ class App:
                 )
             except ImportError:
                 logger.warning("SQLAlchemy/asyncpg not installed, PostgreSQL disabled")
+        else:
+            # Only expose the scheme, even if the URL is malformed or contains credentials.
+            match = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*):", store_url)
+            logger.warning(
+                "Unsupported durable_store URL scheme",
+                scheme=match.group(1) if match else None,
+            )
 
     async def _close_durable_store(self) -> None:
         """Close the durable store connection."""
