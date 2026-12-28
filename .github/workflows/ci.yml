@@ -74,6 +74,10 @@ jobs:
       - name: Run ruff format check
         run: uv run ruff format --check src/
 
+      - name: Check doc imports
+        run: uv run python scripts/check_doc_imports.py
+        continue-on-error: true
+
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest
