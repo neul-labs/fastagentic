@@ -253,11 +253,29 @@ class LangGraphAdapter(BaseAdapter):
             "callbacks": hook_callbacks(adapter_ctx.agent_ctx),
         }
 
+        # Keep v2 run IDs local to this stream. A nested RunnableLambda can
+        # inherit both the node name and the checkpoint namespace.
+        active_nodes: dict[str, tuple[str, str]] = {}
         try:
             async for event in self.graph.astream_events(input, config=config, version="v2"):
                 stream_event = self._convert_event(event, adapter_ctx.run_id)
-                if stream_event:
-                    yield stream_event
+                if stream_event is None:
+                    continue
+
+                if stream_event.type in (StreamEventType.NODE_START, StreamEventType.NODE_END):
+                    namespace = event["metadata"].get("langgraph_checkpoint_ns")
+                    chain_id = event.get("run_id")
+                    if namespace and chain_id:
+                        key = (namespace, event["name"])
+                        parents = event.get("parent_ids") or ()
+                        if any(active_nodes.get(parent) == key for parent in parents):
+                            continue
+                        if stream_event.type == StreamEventType.NODE_START:
+                            active_nodes[chain_id] = key
+                        else:
+                            active_nodes.pop(chain_id, None)
+
+                yield stream_event
 
             yield StreamEvent(
                 type=StreamEventType.DONE,
@@ -277,6 +295,13 @@ class LangGraphAdapter(BaseAdapter):
         event_type = event.get("event", "")
         data = event.get("data", {})
         name = event.get("name", "")
+        node = (event.get("metadata") or {}).get("langgraph_node")
+
+        # Conditional entry points can emit chain events for the START sentinel.
+        if event_type in ("on_chain_start", "on_chain_end") and (
+            not node or node in ("__start__", "__end__") or name != node
+        ):
+            return None
 
         if event_type == "on_chain_start":
             return StreamEvent(
@@ -299,21 +324,21 @@ class LangGraphAdapter(BaseAdapter):
                 if content:
                     return StreamEvent(
                         type=StreamEventType.TOKEN,
-                        data={"content": content},
+                        data={"content": content, "node": node},
                         run_id=run_id,
                     )
 
         elif event_type == "on_tool_start":
             return StreamEvent(
                 type=StreamEventType.TOOL_CALL,
-                data={"name": name, "input": data.get("input")},
+                data={"name": name, "input": data.get("input"), "node": node},
                 run_id=run_id,
             )
 
         elif event_type == "on_tool_end":
             return StreamEvent(
                 type=StreamEventType.TOOL_RESULT,
-                data={"name": name, "output": data.get("output")},
+                data={"name": name, "output": data.get("output"), "node": node},
                 run_id=run_id,
             )
 

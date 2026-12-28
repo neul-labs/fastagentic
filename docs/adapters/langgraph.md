@@ -107,24 +107,30 @@ async def run_workflow(input: WorkflowInput) -> WorkflowOutput:
 
 **Node-Level Streaming**
 
-Events emitted for each node:
+`LangGraphAdapter.stream_events()` matches chain names to `metadata.langgraph_node`
+and skips the internal `__start__` and `__end__` markers. When LangGraph supplies
+v2 ancestry and checkpoint namespaces, a nested runnable named after its parent
+node produces no extra node events. Parallel calls and nodes in subgraphs keep
+their own events. Token and tool events carry the source node in `data["node"]`,
+or `None` if LangGraph omits it.
 
 ```
-node_start: {node: "research", state: {...}}
-token: {content: "Researching..."}
-tool_call: {tool: "search", args: {...}}
-tool_result: {tool: "search", output: [...]}
-node_end: {node: "research", result: {...}}
-checkpoint: {checkpoint_id: "...", node: "research"}
-node_start: {node: "write", state: {...}}
+node_start: {name: "research"}
+token: {content: "Researching...", node: "research"}
+tool_call: {name: "search", input: {...}, node: "research"}
+tool_result: {name: "search", output: [...], node: "research"}
+node_end: {name: "research", output: {...}}
+node_start: {name: "write"}
 ...
 ```
 
 **State Checkpointing**
 
-Every node transition creates a durable checkpoint:
+In `stream_mode="updates"`, `stream()` emits a `checkpoint` event with
+`{"node": node_name}` for each node selected by `checkpoint_nodes` (all by default).
+Use `stream_events()` for detailed model and tool events.
 
-```python
+```bash
 # Resume from last checkpoint after failure
 curl -X POST /workflow/run-123/resume
 
@@ -146,14 +152,11 @@ workflow.add_node("tools", ToolNode(tools))
 workflow.add_node("human", human_approval_node)
 
 # Interrupt before human node
-workflow.set_interrupt_before(["human"])
+graph = workflow.compile(checkpointer=checkpointer, interrupt_before=["human"])
 ```
 
-When interrupt is hit:
-1. Checkpoint is saved
-2. `interrupt` event emitted
-3. Run pauses, waiting for resume
-4. Call `/workflow/{run_id}/resume` with approval
+Use LangGraph's checkpoint and resume facilities to handle the pause.
+`stream_events()` does not emit an `interrupt` event.
 
 **Conditional Branching**
 
@@ -169,11 +172,12 @@ workflow.add_conditional_edges("analyze", route, {
 })
 ```
 
-FastAgentic streams the decision:
+When `route` selects the review branch, `stream_events()` shows the transition
+through the two graph nodes. The routing function receives no node events.
+
 ```
-node_end: {node: "analyze", result: {...}}
-edge: {from: "analyze", to: "human_review", condition: "needs_review=True"}
-node_start: {node: "human_review", ...}
+node_end: {name: "analyze", output: {needs_review: true}}
+node_start: {name: "human_review"}
 ```
 
 ## Configuration Options
@@ -181,35 +185,26 @@ node_start: {node: "human_review", ...}
 ### LangGraphAdapter Constructor
 
 ```python
-LangGraphAdapter(
-    graph: CompiledStateGraph,
-    state_schema: type[BaseModel] | None = None,
-    checkpoint_every_node: bool = True,
-    include_state_in_events: bool = False,
-    interrupt_handler: Callable | None = None,
-)
+adapter = LangGraphAdapter(graph, stream_mode="updates", checkpoint_nodes=["research"])
 ```
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `graph` | `CompiledStateGraph` | required | Compiled LangGraph |
-| `state_schema` | `type[BaseModel]` | `None` | Pydantic model for state validation |
-| `checkpoint_every_node` | `bool` | `True` | Checkpoint after each node |
-| `include_state_in_events` | `bool` | `False` | Include full state in events |
-| `interrupt_handler` | `Callable` | `None` | Custom interrupt handling |
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `graph` | required | Compiled LangGraph |
+| `checkpoint_nodes` | `None` | Nodes to checkpoint in updates mode. Defaults to all nodes. |
+| `stream_mode` | `"values"` | Controls `stream()`. Choose `"values"`, `"updates"` or `"debug"`. |
 
-## Event Types
+## Events from `stream_events()`
 
 | Event | Description | Payload |
 |-------|-------------|---------|
-| `node_start` | Node begins | `{node, state, timestamp}` |
-| `node_end` | Node completes | `{node, result, duration}` |
-| `edge` | Transition occurs | `{from, to, condition}` |
+| `node_start` | Node begins | `{name}` |
+| `node_end` | Node completes | `{name, output}` |
 | `token` | LLM output | `{content, node}` |
-| `tool_call` | Tool invoked | `{tool, args, node}` |
-| `tool_result` | Tool returns | `{tool, output, node}` |
-| `checkpoint` | State saved | `{checkpoint_id, node}` |
-| `interrupt` | Human input needed | `{node, state, reason}` |
+| `tool_call` | Tool invoked | `{name, input, node}` |
+| `tool_result` | Tool returns | `{name, output, node}` |
+| `done` | Stream completed | `{}` |
+| `error` | Stream failed | `{error}` |
 
 ## Checkpoint State
 
@@ -292,11 +287,11 @@ workflow.add_node("draft", draft_node)
 workflow.add_node("review", human_review_node)
 workflow.add_node("publish", publish_node)
 
-workflow.set_interrupt_before(["review"])
+graph = workflow.compile(checkpointer=checkpointer, interrupt_before=["review"])
 
 @agent_endpoint(
     path="/content",
-    runnable=LangGraphAdapter(workflow.compile()),
+    runnable=LangGraphAdapter(graph),
     durable=True,
 )
 async def create_content(topic: str) -> Content:
