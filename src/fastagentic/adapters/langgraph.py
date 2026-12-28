@@ -71,9 +71,10 @@ class LangGraphAdapter(BaseAdapter):
 
         Args:
             graph: A compiled LangGraph StateGraph
-            checkpoint_nodes: Nodes after which to create checkpoints (None = all)
-            stream_mode: Streaming mode - "values", "updates", "messages", "debug",
-                or a list of modes (e.g. ["messages", "updates"])
+            checkpoint_nodes: Nodes after which to checkpoint in "updates" mode
+                (None = all). "values" mode checkpoints every state event;
+                invoke checkpoints the final state regardless of this filter.
+            stream_mode: Streaming mode - "values", "updates", or "debug"
         """
         self.graph = graph
         self.checkpoint_nodes = checkpoint_nodes
@@ -115,6 +116,8 @@ class LangGraphAdapter(BaseAdapter):
 
         # Run the graph
         result = await self.graph.ainvoke(input, config=config)
+        if isinstance(result, dict):
+            await self.on_checkpoint({"state": result}, adapter_ctx)
 
         return result
 
@@ -184,6 +187,13 @@ class LangGraphAdapter(BaseAdapter):
                         data={"state": final_state},
                         run_id=adapter_ctx.run_id,
                     )
+                    if isinstance(event, dict):
+                        await self.on_checkpoint({"state": final_state.copy()}, adapter_ctx)
+                        yield StreamEvent(
+                            type=StreamEventType.CHECKPOINT,
+                            data={},
+                            run_id=adapter_ctx.run_id,
+                        )
 
                 elif mode == "updates":
                     # Updates mode: event is {node_name: updates}
