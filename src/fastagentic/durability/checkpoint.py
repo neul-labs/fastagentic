@@ -73,6 +73,10 @@ class Checkpoint:
         elif created_at is None:
             created_at = datetime.now(timezone.utc)
 
+        # Older serialized checkpoints may contain naive UTC timestamps.
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+
         return cls(
             checkpoint_id=data["checkpoint_id"],
             run_id=data["run_id"],
