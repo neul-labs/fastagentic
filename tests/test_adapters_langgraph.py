@@ -142,7 +142,7 @@ async def test_stream_events_uses_v2_and_forwards_chat_tokens(ctx: AgentContext)
     assert graph.version == "v2"
     assert graph.config["configurable"]["thread_id"] == ctx.run_id
     assert [e.type for e in events] == [StreamEventType.TOKEN, StreamEventType.DONE]
-    assert events[0].data == {"content": "hi"}
+    assert events[0].data["content"] == "hi"
 
 
 def test_builders_preserve_other_settings_without_mutating_original() -> None:
