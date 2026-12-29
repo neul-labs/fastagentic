@@ -126,8 +126,13 @@ node_start: {name: "write"}
 
 **State Checkpointing**
 
-In `stream_mode="updates"`, `stream()` emits a `checkpoint` event with
-`{"node": node_name}` for each node selected by `checkpoint_nodes` (all by default).
+By default, `stream()` saves the full state before yielding each `"values"`
+event. `invoke()` saves the final state once on success.
+
+To checkpoint only selected nodes, use `stream_mode="updates"` and set
+`checkpoint_nodes`. Each selected node also emits a `checkpoint` event with
+`{"node": node_name}`. In a multi-mode stream, the filter applies only to
+`"updates"`. Each `"values"` event still saves a checkpoint because it has no node name.
 Use `stream_events()` for detailed model and tool events.
 
 ```bash
@@ -212,7 +217,7 @@ Pass `stream_mode` to `LangGraphAdapter(...)` or `.with_stream_mode(...)`:
 
 | Mode | Description |
 |------|-------------|
-| `"values"` | Emits full graph state after each step (default). |
+| `"values"` | Saves and emits the full graph state after each step (default). |
 | `"updates"` | Emits per-node state updates with `node_start`, `node_end`, and `checkpoint` events. |
 | `"messages"` | Streams LLM message chunks as `token` events (`{content, node}`), emits `node_start`/`node_end` when `metadata["langgraph_node"]` changes, and maps `tool_call_chunks` to `tool_call` events. |
 | `"debug"` | Emits raw LangGraph debug events. |
@@ -220,12 +225,10 @@ Pass `stream_mode` to `LangGraphAdapter(...)` or `.with_stream_mode(...)`:
 
 ## Checkpoint State
 
-The adapter persists:
-- Full graph state at each node
-- Node execution history
-- Tool call results
-- Token and cost counters
-- Interrupt status
+The adapter reads the latest checkpoint from `ctx.run.checkpoints` when
+resuming. The `state` field holds the full state for `"values"` and `invoke()`,
+or the selected node's update for `"updates"`. The `"messages"` and `"debug"`
+modes do not save checkpoints.
 
 ## Migration Guide
 

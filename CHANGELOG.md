@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `LangGraphAdapter` now checkpoints each full state in the default `"values"` stream and the final state returned by `invoke()` (#30).
 - `/ready` reports an initialized PostgreSQL durable store as ready, and its engine is now disposed on shutdown (#43).
 - `RateLimit` now evicts idle/expired request and token buckets (including via a periodic sweep every 1,000 calls) and uses `time.monotonic()` instead of `time.time()` (#57).
 - The PydanticAI adapter examples now use `output_type` and `result.output` (#66).

@@ -1,7 +1,8 @@
-"""Tests for LangGraphAdapter messages and multi-mode streaming."""
+"""Offline tests for LangGraphAdapter streaming and checkpoints."""
 
 from __future__ import annotations
 
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -41,6 +42,89 @@ class _Ctx:
     def __init__(self) -> None:
         app = App(title="test")
         self.ctx = AgentContext(run=RunContext(run_id="r1", endpoint="/chat"), app=app)
+
+
+@pytest.mark.asyncio
+async def test_default_stream_checkpoints_each_full_state() -> None:
+    states = [{"query": "hi"}, {"query": "hi", "answer": "hello"}]
+    graph = _FakeGraph(states)
+    ctx = _Ctx().ctx
+    adapter = LangGraphAdapter(graph)
+
+    events = [event async for event in adapter.stream(states[0], ctx)]
+
+    assert graph.calls[0]["stream_mode"] == "values"
+    assert len(ctx.run.checkpoints) > 0
+    assert [cp["state"] for cp in ctx.run.checkpoints] == states
+    assert [event.type for event in events] == [
+        StreamEventType.TOKEN,
+        StreamEventType.TOKEN,
+        StreamEventType.DONE,
+    ]
+    assert events[-1].data == {"result": states[-1]}
+
+
+@pytest.mark.asyncio
+async def test_invoke_checkpoints_final_state_once() -> None:
+    ctx = _Ctx().ctx
+    adapter = LangGraphAdapter(_FakeGraph([]))
+
+    result = await adapter.invoke({"query": "hi"}, ctx)
+
+    assert result == {"output": {"query": "hi"}}
+    assert len(ctx.run.checkpoints) > 0
+    assert [cp["state"] for cp in ctx.run.checkpoints] == [result]
+
+
+@pytest.mark.asyncio
+async def test_invoke_resumes_from_an_interrupted_values_stream() -> None:
+    ctx = _Ctx().ctx
+    graph = _FakeGraph([{"step": 1}, {"step": 2}])
+    adapter = LangGraphAdapter(graph, checkpoint_nodes=[])
+
+    async with aclosing(adapter.stream({}, ctx)) as stream:
+        first = await anext(stream)
+        first.data["state"]["step"] = 99
+
+    result = await adapter.invoke({"query": "continue"}, ctx)
+
+    assert ctx.run.is_resumed
+    assert result == {"output": {"query": "continue", "step": 1}}
+    assert ctx.run.checkpoints[-1]["state"] == result
+
+
+@pytest.mark.asyncio
+async def test_non_dict_value_can_be_merged_on_resume() -> None:
+    ctx = _Ctx().ctx
+    adapter = LangGraphAdapter(_FakeGraph(["done"]))
+
+    async for _ in adapter.stream({}, ctx):
+        pass
+
+    assert ctx.run.checkpoints == [{"state": {"output": "done"}}]
+    assert await adapter.invoke({}, ctx) == {"output": {"output": "done"}}
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_nodes_filters_only_updates_in_multi_mode() -> None:
+    state = {"query": "hi", "answer": "hello"}
+    graph = _FakeGraph(
+        [
+            ("updates", {"read": {"query": "hi"}}),
+            ("updates", {"reply": {"answer": "hello"}}),
+            ("values", state),
+        ]
+    )
+    ctx = _Ctx().ctx
+    adapter = LangGraphAdapter(graph, stream_mode=["updates", "values"], checkpoint_nodes=["reply"])
+
+    events = [event async for event in adapter.stream({}, ctx)]
+
+    assert ctx.run.checkpoints == [
+        {"node": "reply", "state": {"answer": "hello"}},
+        {"state": state},
+    ]
+    assert [e.data for e in events if e.type == StreamEventType.CHECKPOINT] == [{"node": "reply"}]
 
 
 @pytest.mark.asyncio

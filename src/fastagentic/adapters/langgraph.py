@@ -71,13 +71,21 @@ class LangGraphAdapter(BaseAdapter):
 
         Args:
             graph: A compiled LangGraph StateGraph
-            checkpoint_nodes: Nodes after which to create checkpoints (None = all)
+            checkpoint_nodes: Only "updates" events honor this filter, including
+                in multi-mode streams. None selects all nodes. "values" events
+                have no node name, so each saves the full state. "messages" and
+                "debug" do not checkpoint. invoke() always saves the final state.
             stream_mode: Streaming mode - "values", "updates", "messages", "debug",
                 or a list of modes (e.g. ["messages", "updates"])
         """
         self.graph = graph
         self.checkpoint_nodes = checkpoint_nodes
         self.stream_mode = stream_mode
+
+    async def _checkpoint_state(self, state: Any, ctx: AdapterContext) -> None:
+        """Save a snapshot that can be merged with new input on resume."""
+        snapshot = state.copy() if isinstance(state, dict) else {"output": state}
+        await self.on_checkpoint({"state": snapshot}, ctx)
 
     async def invoke(self, input: Any, ctx: AdapterContext | Any) -> Any:
         """Run the LangGraph and return the final state.
@@ -115,6 +123,7 @@ class LangGraphAdapter(BaseAdapter):
 
         # Run the graph
         result = await self.graph.ainvoke(input, config=config)
+        await self._checkpoint_state(result, adapter_ctx)
 
         return result
 
@@ -179,6 +188,7 @@ class LangGraphAdapter(BaseAdapter):
                 if mode == "values":
                     # Values mode: event is the current state
                     final_state = event if isinstance(event, dict) else {}
+                    await self._checkpoint_state(event, adapter_ctx)
                     yield StreamEvent(
                         type=StreamEventType.TOKEN,
                         data={"state": final_state},
