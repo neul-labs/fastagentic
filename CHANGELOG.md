@@ -9,8 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LangGraphAdapter` now supports `stream_mode="messages"` (including content-block lists and `tool_call_chunks`) and multi-mode lists such as `["messages", "updates"]` (#68).
 - `run_opaque(..., use_cache=False)` always runs the agent, and `hooks=` / `policy_fingerprint=` feed the cache key.
 - `App.call_tool`, used by MCP HTTP and stdio tool calls, and `dispatch_llm_call` for custom LLM calls.
+- `CostTracker.from_litellm()` builds a tracker from `litellm.model_cost`, the price table in the installed LiteLLM package, so per-token prices come from the same table the LiteLLM integration already reads.
 
 ### Changed
 
@@ -22,13 +24,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A2A task, checkpoint and Redis memory timestamps are now timezone-aware UTC, so `created_at` and `updated_at` both carry `+00:00` (#50).
 
+- `/ready` reports an initialized PostgreSQL durable store as ready, and its engine is now disposed on shutdown (#43).
+- `RateLimit` now evicts idle/expired request and token buckets (including via a periodic sweep every 1,000 calls) and uses `time.monotonic()` instead of `time.time()` (#57).
+- The PydanticAI adapter examples now use `output_type` and `result.output` (#66).
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 
 - MCP HTTP resource reads now support synchronous handlers without returning HTTP 500 (#51).
 - `CostTracker.get_pricing` prices a versioned id by the longest known model name it starts with, so `gpt-4o-mini-2024-07-18` is no longer charged as `gpt-4o`, and a partial name such as `gpt` no longer matches any model (#55).
+- `LangGraphAdapter.stream_events()` filters out internal graph markers and nested chains, and includes the source node on token and tool events (#33).
 - Token and tool streaming on the CrewAI events bus.
+- CrewAI token counts now contribute to the run's usage totals, including streaming calls (#40).
 - S3 checkpoint deletion now removes only the targeted checkpoint.
 - MCP setup commands and docs.
+- Redis durable stores now accept TLS (`rediss://`) and Unix socket (`unix://`) URLs. Unsupported URL schemes produce a warning (#44).
 - Helm runtime chart rendering and health probes.
 - Export `VariableType` from `fastagentic.prompts` and `InMemoryWorkerRegistry` from `fastagentic.cluster`, and correct related documentation imports.
 
