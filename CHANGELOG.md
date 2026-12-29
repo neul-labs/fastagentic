@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The PydanticAI adapter examples now use `output_type` and `result.output` (#66).
 - A2A discovery advertises the request base URL or the configured `public_url` when deployed behind a proxy (#78).
 
+- A2A task, checkpoint and Redis memory timestamps are now timezone-aware UTC, so `created_at` and `updated_at` both carry `+00:00` (#50).
+
 - MCP HTTP resource reads now support synchronous handlers without returning HTTP 500 (#51).
 - `CostTracker.get_pricing` prices a versioned id by the longest known model name it starts with, so `gpt-4o-mini-2024-07-18` is no longer charged as `gpt-4o`, and a partial name such as `gpt` no longer matches any model (#55).
 - `LangGraphAdapter.stream_events()` filters out internal graph markers and nested chains, and includes the source node on token and tool events (#33).

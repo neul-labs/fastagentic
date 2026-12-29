@@ -75,7 +75,7 @@ class InMemoryTaskStore:
 
     async def update(self, task: A2ATask) -> None:
         """Update a task."""
-        task.updated_at = datetime.utcnow()
+        task.updated_at = datetime.now(timezone.utc)
         self._tasks[task.task_id] = task
 
     async def cancel(self, task_id: str) -> bool:

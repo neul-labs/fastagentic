@@ -1,5 +1,7 @@
 """Tests for A2A protocol."""
 
+from uuid import uuid4
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,6 +13,7 @@ from fastagentic.protocols.a2a import (
     InMemoryTaskStore,
     TaskStatus,
     configure_a2a,
+    get_task_store,
 )
 
 
@@ -240,6 +243,28 @@ class TestA2ATasksEndpoints:
         response = client.get("/a2a/tasks/nonexistent-id")
 
         assert response.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_get_task_returns_timezone_aware_utc_timestamps(self):
+        """Task timestamps should both include the UTC offset."""
+        task_id = str(uuid4())
+        store = get_task_store()
+        task = A2ATask(task_id=task_id, skill="test_skill", input={})
+        await store.create(task)
+        await store.update(task)
+
+        app = App(title="Test Agent")
+        configure_a2a(app)
+
+        try:
+            response = TestClient(app.fastapi).get(f"/a2a/tasks/{task_id}")
+        finally:
+            await store.delete(task_id)
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["created_at"].endswith("+00:00")
+        assert data["updated_at"].endswith("+00:00")
 
     def test_cancel_nonexistent_task(self):
         """Test cancelling non-existent task returns 404."""
