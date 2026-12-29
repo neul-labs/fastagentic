@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import re
 import uuid
 import warnings
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -148,6 +149,7 @@ class App:
         self._memory = memory
         self._session_memory = session_memory
         self._durable_store: Any = None  # Will be initialized on startup
+        self._db_engine: Any = None  # Set on startup for PostgreSQL stores
         self._instance_id = _instance_id or self._generate_instance_id()
         self._shutdown_event = asyncio.Event()
 
@@ -244,8 +246,7 @@ class App:
             if hasattr(hook, "on_shutdown"):
                 await hook.on_shutdown(self)
 
-        if self._durable_store:
-            await self._close_durable_store()
+        await self._close_durable_store()
 
     async def _init_durable_store(self) -> None:
         """Initialize the durable store connection with pooling."""
@@ -253,7 +254,7 @@ class App:
         if not store_url:
             return
 
-        if store_url.startswith("redis://"):
+        if store_url.startswith(("redis://", "rediss://", "unix://")):
             try:
                 import redis.asyncio as redis
                 from redis.asyncio.connection import ConnectionPool
@@ -297,12 +298,19 @@ class App:
                 )
             except ImportError:
                 logger.warning("SQLAlchemy/asyncpg not installed, PostgreSQL disabled")
+        else:
+            # Only expose the scheme, even if the URL is malformed or contains credentials.
+            match = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*):", store_url)
+            logger.warning(
+                "Unsupported durable_store URL scheme",
+                scheme=match.group(1) if match else None,
+            )
 
     async def _close_durable_store(self) -> None:
         """Close the durable store connection."""
         if self._durable_store:
             await self._durable_store.close()
-        if hasattr(self, "_db_engine") and self._db_engine:
+        if self._db_engine:
             await self._db_engine.dispose()
 
     def _register_health_routes(self) -> None:
@@ -322,7 +330,9 @@ class App:
             # Check dependencies
             checks = {"app": True}
             if self.config.durable_store:
-                checks["durable_store"] = self._durable_store is not None
+                checks["durable_store"] = (
+                    self._durable_store is not None or self._db_engine is not None
+                )
             return {
                 "ready": all(checks.values()),
                 "checks": checks,
@@ -406,7 +416,10 @@ class App:
         if not self.config.a2a_enabled:
             return
 
+        # agent-card.json is the A2A v0.3 location; agent.json is kept for
+        # clients that still use the pre-0.3 path.
         @self._fastapi.get("/.well-known/agent.json")
+        @self._fastapi.get("/.well-known/agent-card.json")
         async def agent_card() -> dict[str, Any]:
             """Return the A2A Agent Card."""
             endpoints = get_endpoints()
@@ -712,7 +725,7 @@ class App:
         tools = get_tools()
         if name not in tools:
             raise KeyError(name)
-        _defn, func = tools[name]
+        definition, func = tools[name]
 
         hctx = hook_context_for(
             ctx,
@@ -725,7 +738,7 @@ class App:
 
         tool_args = hctx.tool_input if isinstance(hctx.tool_input, dict) else {}
         try:
-            result = func(**tool_args)
+            result = func(**definition.parse_arguments(tool_args))
             if inspect.isawaitable(result):
                 result = await result
         except Exception as e:

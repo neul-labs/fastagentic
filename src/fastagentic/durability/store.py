@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -194,7 +194,7 @@ class RedisDurableStore(DurableStore):
             "checkpoint_id": checkpoint_id,
             "run_id": run_id,
             "data": data,
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
         # Save checkpoint data
@@ -309,7 +309,7 @@ class RedisDurableStore(DurableStore):
             "run_id": run_id,
             "status": status,
             "metadata": metadata or {},
-            "updated_at": datetime.utcnow().isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
         }
 
         key = self._run_key(run_id)

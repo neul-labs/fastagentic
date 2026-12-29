@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from fastagentic.decorators import get_prompts, get_resources, get_tools
 from fastagentic.hooks.dispatch import HookRejectedError
 from fastagentic.protocols.mcp_result import format_tool_result
+from fastagentic.types import ToolInputError
 
 if TYPE_CHECKING:
     from fastagentic.app import App
@@ -148,6 +149,8 @@ def configure_mcp(
             result = await app.call_tool(tool_name, arguments)
 
             return JSONResponse(content=format_tool_result(result))
+        except ToolInputError as e:
+            return JSONResponse(status_code=400, content={"error": str(e)})
         except HookRejectedError as e:
             return JSONResponse(
                 status_code=403,

@@ -50,7 +50,7 @@ class ChatOutput(BaseModel):
 
 agent = Agent(
     'openai:gpt-4',
-    result_type=ChatOutput,
+    output_type=ChatOutput,
     system_prompt="You are a helpful assistant."
 )
 
@@ -65,7 +65,7 @@ async def verify_token(credentials = Depends(security)):
 async def chat(input: ChatInput, user = Depends(verify_token)):
     try:
         result = await agent.run(input.message)
-        return result.data
+        return result.output
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -108,7 +108,7 @@ class ChatOutput(BaseModel):
 
 agent = Agent(
     'openai:gpt-4',
-    result_type=ChatOutput,
+    output_type=ChatOutput,
     system_prompt="You are a helpful assistant."
 )
 
@@ -178,7 +178,7 @@ Becomes MCP tool:
 
 **Structured Outputs**
 
-PydanticAI's `result_type` becomes both REST and MCP response schema:
+Set the agent's `output_type` to the model you use for REST and MCP responses.
 
 ```python
 class AnalysisResult(BaseModel):
@@ -186,7 +186,7 @@ class AnalysisResult(BaseModel):
     confidence: float
     summary: str
 
-agent = Agent('openai:gpt-4', result_type=AnalysisResult)
+agent = Agent('openai:gpt-4', output_type=AnalysisResult)
 ```
 
 **Streaming Tokens**
@@ -311,7 +311,7 @@ from pydantic_ai import Agent
 agent = Agent(
     'openai:gpt-4',
     deps_type=MyDeps,
-    result_type=MyResult,
+    output_type=MyResult,
     system_prompt="..."
 )
 
@@ -403,7 +403,7 @@ async def chat(message: str) -> str:
 
 If you see repeated `validation_error` events:
 
-1. Check your `result_type` matches expected output
+1. Check that `output_type` matches the expected output
 2. Increase `max_retries` if model is close but not quite right
 3. Consider using `Literal` types to constrain outputs
 4. Add examples to your system prompt
