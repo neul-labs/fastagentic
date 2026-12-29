@@ -189,6 +189,20 @@ class LangGraphAdapter(BaseAdapter):
                     # Updates mode: event is {node_name: updates}
                     if isinstance(event, dict):
                         for node_name, updates in event.items():
+                            if node_name == "__interrupt__":
+                                interrupts = []
+                                for intr in updates:
+                                    item = {"value": intr.value}
+                                    if getattr(intr, "id", None) is not None:
+                                        item["id"] = intr.id
+                                    interrupts.append(item)
+                                yield StreamEvent(
+                                    type=StreamEventType.MESSAGE,
+                                    data={"interrupt": interrupts},
+                                    run_id=adapter_ctx.run_id,
+                                )
+                                continue
+
                             # Node start
                             if node_name != current_node:
                                 if current_node:
@@ -212,7 +226,7 @@ class LangGraphAdapter(BaseAdapter):
                             )
 
                             # Checkpoint if configured
-                            if self._should_checkpoint(node_name):
+                            if isinstance(updates, dict) and self._should_checkpoint(node_name):
                                 await self.on_checkpoint(
                                     {"node": node_name, "state": updates},
                                     adapter_ctx,
