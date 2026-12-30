@@ -1362,7 +1362,7 @@ def mcp_call(
         import asyncio
         import inspect
 
-        result = tool_fn(**input_data)
+        result = tool_fn(**tool_defn.parse_arguments(input_data))
         if inspect.iscoroutine(result):
             result = asyncio.run(result)
         console.print("\n[bold]Result:[/bold]")
@@ -1865,11 +1865,13 @@ def a2a_ping(
     try:
         import httpx
 
-        # Get agent card
-        card_url = f"{url.rstrip('/')}/.well-known/agent.json"
+        # Get agent card: A2A v0.3 path first, legacy path as fallback on 404
+        base_url = url.rstrip("/")
 
         with httpx.Client(timeout=10.0) as client:
-            response = client.get(card_url)
+            response = client.get(f"{base_url}/.well-known/agent-card.json")
+            if response.status_code == 404:
+                response = client.get(f"{base_url}/.well-known/agent.json")
             if response.status_code == 200:
                 agent_card = response.json()
                 console.print("[green]Agent found![/green]\n")

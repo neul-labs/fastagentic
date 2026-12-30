@@ -385,3 +385,59 @@ class TestRateLimit:
         # Should be able to make requests again
         result = await limiter.check_request()
         assert result is True
+
+    @pytest.mark.asyncio
+    async def test_evicts_idle_request_buckets(self, monkeypatch):
+        """Test that idle request buckets are evicted after the window expires."""
+        now = 100.0
+        monkeypatch.setattr("fastagentic.reliability.rate_limit.time.monotonic", lambda: now)
+
+        limiter = RateLimit(rpm=10, by="ip", window_seconds=60)
+
+        for i in range(1000):
+            await limiter.check_request(f"ip-{i}")
+
+        assert len(limiter._request_counts) == 1000
+
+        # Advance past the window and make one more request
+        now = 161.0
+        await limiter.check_request("ip-new")
+
+        assert list(limiter._request_counts.keys()) == ["ip-new"]
+
+    @pytest.mark.asyncio
+    async def test_evicts_idle_token_buckets(self, monkeypatch):
+        """Test that idle token buckets are evicted after the window expires."""
+        now = 100.0
+        monkeypatch.setattr("fastagentic.reliability.rate_limit.time.monotonic", lambda: now)
+
+        limiter = RateLimit(tpm=1000, by="user", window_seconds=60)
+
+        for i in range(1000):
+            await limiter.check_tokens(10, f"user-{i}")
+
+        assert len(limiter._token_counts) == 1000
+
+        # Advance past the window and make one more call
+        now = 161.0
+        await limiter.check_tokens(10, "user-new")
+
+        assert list(limiter._token_counts.keys()) == ["user-new"]
+
+    @pytest.mark.asyncio
+    async def test_get_usage_evicts_expired_buckets(self, monkeypatch):
+        """Test that get_usage removes empty expired buckets from both dicts."""
+        now = 100.0
+        monkeypatch.setattr("fastagentic.reliability.rate_limit.time.monotonic", lambda: now)
+
+        limiter = RateLimit(rpm=10, tpm=1000, by="user", window_seconds=60)
+        await limiter.check_request("alice")
+        await limiter.record_tokens(50, "alice")
+
+        now = 161.0
+        usage = limiter.get_usage("alice")
+
+        assert usage["requests"] == 0
+        assert usage["tokens"] == 0
+        assert "alice" not in limiter._request_counts
+        assert "alice" not in limiter._token_counts

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -47,9 +48,9 @@ class RetryPolicy:
             retry_on=["rate_limit", "timeout"],
         )
 
-        @agent_endpoint(path="/analyze", retry=policy)
-        async def analyze(input: Input) -> Output:
-            ...
+        @agent_endpoint(path="/analyze")
+        async def analyze(text: str) -> str:
+            return await policy.execute(call_llm, text)
     """
 
     max_attempts: int = 3
@@ -138,7 +139,7 @@ class RetryPolicy:
 
         for attempt in range(1, self.max_attempts + 1):
             try:
-                if asyncio.iscoroutinefunction(func):
+                if inspect.iscoroutinefunction(func):
                     return await func(*args, **kwargs)
                 else:
                     return func(*args, **kwargs)

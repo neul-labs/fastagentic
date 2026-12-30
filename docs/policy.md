@@ -335,6 +335,28 @@ DEFAULT_PRICING = {
 }
 ```
 
+### Pricing from LiteLLM
+
+The built-in table is short and ages. `CostTracker.from_litellm()` prices from the
+table bundled with the installed [LiteLLM](https://github.com/BerriAI/litellm)
+package instead, so a model LiteLLM knows is priced the day it is added rather
+than costing `0.0`. Nothing is fetched over the network; install the extra first.
+
+```bash
+pip install 'fastagentic[litellm]'
+```
+
+```python
+from fastagentic import CostTracker
+
+tracker = CostTracker.from_litellm()
+
+# Your own figures still win over LiteLLM's, per model.
+tracker.add_pricing(ModelPricing("my-fine-tune", 0.001, 0.002))
+```
+
+Without the extra installed, `from_litellm()` raises `ImportError` naming it.
+
 ## Audit Logging
 
 Log security and access events:

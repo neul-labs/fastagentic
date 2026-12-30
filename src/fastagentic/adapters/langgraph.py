@@ -17,6 +17,24 @@ if TYPE_CHECKING:
     from langgraph.graph.state import CompiledStateGraph
 
 
+def _extract_message_text(content: Any) -> str:
+    """Extract plain text from a LangChain message chunk's content."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                block_type = block.get("type")
+                text = block.get("text")
+                if block_type in (None, "text") and isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+    return ""
+
+
 class LangGraphAdapter(BaseAdapter):
     """Adapter for LangGraph StateGraphs.
 
@@ -47,14 +65,15 @@ class LangGraphAdapter(BaseAdapter):
         graph: CompiledStateGraph,
         *,
         checkpoint_nodes: list[str] | None = None,
-        stream_mode: str = "values",
+        stream_mode: str | list[str] = "values",
     ) -> None:
         """Initialize the LangGraph adapter.
 
         Args:
             graph: A compiled LangGraph StateGraph
             checkpoint_nodes: Nodes after which to create checkpoints (None = all)
-            stream_mode: Streaming mode - "values", "updates", or "debug"
+            stream_mode: Streaming mode - "values", "updates", "messages", "debug",
+                or a list of modes (e.g. ["messages", "updates"])
         """
         self.graph = graph
         self.checkpoint_nodes = checkpoint_nodes
@@ -142,13 +161,22 @@ class LangGraphAdapter(BaseAdapter):
         try:
             current_node: str | None = None
             final_state: dict[str, Any] = {}
+            collected_text: list[str] = []
+            is_multi_mode = isinstance(self.stream_mode, list)
 
-            async for event in self.graph.astream(
+            async for raw_event in self.graph.astream(
                 input,
                 config=config,
                 stream_mode=self.stream_mode,
             ):
-                if self.stream_mode == "values":
+                if is_multi_mode:
+                    if not (isinstance(raw_event, tuple) and len(raw_event) == 2):
+                        continue
+                    mode, event = raw_event
+                else:
+                    mode, event = self.stream_mode, raw_event
+
+                if mode == "values":
                     # Values mode: event is the current state
                     final_state = event if isinstance(event, dict) else {}
                     yield StreamEvent(
@@ -157,10 +185,24 @@ class LangGraphAdapter(BaseAdapter):
                         run_id=adapter_ctx.run_id,
                     )
 
-                elif self.stream_mode == "updates":
+                elif mode == "updates":
                     # Updates mode: event is {node_name: updates}
                     if isinstance(event, dict):
                         for node_name, updates in event.items():
+                            if node_name == "__interrupt__":
+                                interrupts = []
+                                for intr in updates:
+                                    item = {"value": intr.value}
+                                    if getattr(intr, "id", None) is not None:
+                                        item["id"] = intr.id
+                                    interrupts.append(item)
+                                yield StreamEvent(
+                                    type=StreamEventType.MESSAGE,
+                                    data={"interrupt": interrupts},
+                                    run_id=adapter_ctx.run_id,
+                                )
+                                continue
+
                             # Node start
                             if node_name != current_node:
                                 if current_node:
@@ -184,7 +226,7 @@ class LangGraphAdapter(BaseAdapter):
                             )
 
                             # Checkpoint if configured
-                            if self._should_checkpoint(node_name):
+                            if isinstance(updates, dict) and self._should_checkpoint(node_name):
                                 await self.on_checkpoint(
                                     {"node": node_name, "state": updates},
                                     adapter_ctx,
@@ -195,9 +237,57 @@ class LangGraphAdapter(BaseAdapter):
                                     run_id=adapter_ctx.run_id,
                                 )
 
-                            final_state = {**final_state, **updates}
+                            if isinstance(updates, dict):
+                                final_state = {**final_state, **updates}
 
-                elif self.stream_mode == "debug":
+                elif mode == "messages":
+                    # Messages mode: event is (message_chunk, metadata)
+                    if not (isinstance(event, tuple) and len(event) == 2):
+                        continue
+                    chunk, metadata = event
+                    node_name = (
+                        metadata.get("langgraph_node") if isinstance(metadata, dict) else None
+                    )
+
+                    if node_name and node_name != current_node:
+                        if current_node:
+                            yield StreamEvent(
+                                type=StreamEventType.NODE_END,
+                                data={"name": current_node},
+                                run_id=adapter_ctx.run_id,
+                            )
+                        current_node = node_name
+                        yield StreamEvent(
+                            type=StreamEventType.NODE_START,
+                            data={"name": node_name},
+                            run_id=adapter_ctx.run_id,
+                        )
+
+                    text = _extract_message_text(getattr(chunk, "content", ""))
+                    if text:
+                        collected_text.append(text)
+                        yield StreamEvent(
+                            type=StreamEventType.TOKEN,
+                            data={"content": text, "node": node_name},
+                            run_id=adapter_ctx.run_id,
+                        )
+
+                    tool_call_chunks = getattr(chunk, "tool_call_chunks", None)
+                    if tool_call_chunks:
+                        for tc in tool_call_chunks:
+                            if isinstance(tc, dict):
+                                yield StreamEvent(
+                                    type=StreamEventType.TOOL_CALL,
+                                    data={
+                                        "name": tc.get("name"),
+                                        "args": tc.get("args"),
+                                        "id": tc.get("id"),
+                                        "node": node_name,
+                                    },
+                                    run_id=adapter_ctx.run_id,
+                                )
+
+                elif mode == "debug":
                     # Debug mode: detailed execution events
                     yield StreamEvent(
                         type=StreamEventType.TOKEN,
@@ -214,6 +304,8 @@ class LangGraphAdapter(BaseAdapter):
                 )
 
             # Done
+            if not final_state and collected_text:
+                final_state = {"content": "".join(collected_text)}
             yield StreamEvent(
                 type=StreamEventType.DONE,
                 data={"result": final_state},
@@ -253,11 +345,29 @@ class LangGraphAdapter(BaseAdapter):
             "callbacks": hook_callbacks(adapter_ctx.agent_ctx),
         }
 
+        # Keep v2 run IDs local to this stream. A nested RunnableLambda can
+        # inherit both the node name and the checkpoint namespace.
+        active_nodes: dict[str, tuple[str, str]] = {}
         try:
             async for event in self.graph.astream_events(input, config=config, version="v2"):
                 stream_event = self._convert_event(event, adapter_ctx.run_id)
-                if stream_event:
-                    yield stream_event
+                if stream_event is None:
+                    continue
+
+                if stream_event.type in (StreamEventType.NODE_START, StreamEventType.NODE_END):
+                    namespace = event["metadata"].get("langgraph_checkpoint_ns")
+                    chain_id = event.get("run_id")
+                    if namespace and chain_id:
+                        key = (namespace, event["name"])
+                        parents = event.get("parent_ids") or ()
+                        if any(active_nodes.get(parent) == key for parent in parents):
+                            continue
+                        if stream_event.type == StreamEventType.NODE_START:
+                            active_nodes[chain_id] = key
+                        else:
+                            active_nodes.pop(chain_id, None)
+
+                yield stream_event
 
             yield StreamEvent(
                 type=StreamEventType.DONE,
@@ -277,6 +387,13 @@ class LangGraphAdapter(BaseAdapter):
         event_type = event.get("event", "")
         data = event.get("data", {})
         name = event.get("name", "")
+        node = (event.get("metadata") or {}).get("langgraph_node")
+
+        # Conditional entry points can emit chain events for the START sentinel.
+        if event_type in ("on_chain_start", "on_chain_end") and (
+            not node or node in ("__start__", "__end__") or name != node
+        ):
+            return None
 
         if event_type == "on_chain_start":
             return StreamEvent(
@@ -299,21 +416,21 @@ class LangGraphAdapter(BaseAdapter):
                 if content:
                     return StreamEvent(
                         type=StreamEventType.TOKEN,
-                        data={"content": content},
+                        data={"content": content, "node": node},
                         run_id=run_id,
                     )
 
         elif event_type == "on_tool_start":
             return StreamEvent(
                 type=StreamEventType.TOOL_CALL,
-                data={"name": name, "input": data.get("input")},
+                data={"name": name, "input": data.get("input"), "node": node},
                 run_id=run_id,
             )
 
         elif event_type == "on_tool_end":
             return StreamEvent(
                 type=StreamEventType.TOOL_RESULT,
-                data={"name": name, "output": data.get("output")},
+                data={"name": name, "output": data.get("output"), "node": node},
                 run_id=run_id,
             )
 
@@ -384,11 +501,11 @@ class LangGraphAdapter(BaseAdapter):
             stream_mode=self.stream_mode,
         )
 
-    def with_stream_mode(self, mode: str) -> LangGraphAdapter:
+    def with_stream_mode(self, mode: str | list[str]) -> LangGraphAdapter:
         """Create a new adapter with a different stream mode.
 
         Args:
-            mode: Stream mode ("values", "updates", or "debug")
+            mode: Stream mode ("values", "updates", "messages", "debug", or a list of modes)
 
         Returns:
             A new LangGraphAdapter with the specified stream mode

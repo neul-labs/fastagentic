@@ -58,9 +58,11 @@ async def summarize(text: str) -> str:
 
 ### Input Binding
 
+- `@tool` resolves postponed annotations (`from __future__ import annotations`) at registration. For example, `list[int]` becomes an array of integers.
+- A missing input or return type leaves other input types intact. An unresolved input or a model with an unresolved field falls back to a string schema for that input. Define the model and its dependencies before registering the tool to enable model validation.
 - Function parameters are mapped from the request body for JSON verbs (`POST`, `PUT`, `PATCH`) or query params for `GET`.
 - Use Pydantic models for structured inputs: `async def summarize(payload: SummaryRequest) -> SummaryResponse`.
-- MCP tool calls reuse the same model to validate JSON arguments.
+- MCP HTTP and stdio calls convert JSON arguments into the declared Pydantic models, including lists of models. Invalid model arguments return HTTP 400 or a stdio tool error before the handler runs.
 
 ## `@resource`
 

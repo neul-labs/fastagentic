@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastagentic.memory.base import MemoryProvider, SessionMemory
@@ -73,7 +73,7 @@ class RedisProvider(MemoryProvider):
             "user_id": user_id,
             "content": content,
             "metadata": metadata or {},
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
         key = self._key(user_id, memory_id)
@@ -149,7 +149,7 @@ class RedisProvider(MemoryProvider):
             memory["content"] = content
         if metadata is not None:
             memory["metadata"] = {**memory.get("metadata", {}), **metadata}
-        memory["updated_at"] = datetime.utcnow().isoformat()
+        memory["updated_at"] = datetime.now(timezone.utc).isoformat()
 
         client = await self._get_client()
         key = self._key(user_id, memory_id)
