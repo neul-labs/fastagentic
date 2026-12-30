@@ -1,11 +1,12 @@
 """Tests for FastAgentic decorators."""
 
 import inspect
-from typing import Any
+from enum import Enum
+from typing import Annotated, Any, Literal
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from fastagentic import App, prompt, resource, tool
 from fastagentic.decorators import get_prompts, get_resources, get_tools, reset_registries
@@ -80,6 +81,56 @@ class TestToolDecorator:
         for param in (properties["basket"], properties["extras"]["items"]):
             item = resolve(resolve(param)["properties"]["item"])
             assert item["properties"]["quantity"]["type"] == "integer"
+
+    def test_parameter_schemas_keep_type_details(self) -> None:
+        class Color(Enum):
+            RED = "red"
+            BLUE = "blue"
+
+        @tool
+        def search(
+            color: Color,
+            limit: int | None = None,
+            order: Literal["a", "b"] = "a",
+            page: Annotated[int, Field(description="d")] = 1,
+        ) -> str:
+            return "ok"
+
+        schema = get_tools()["search"][0].parameters
+        assert schema["properties"] == {
+            "color": {"type": "string", "enum": ["red", "blue"], "title": "Color"},
+            "limit": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+            "order": {"type": "string", "enum": ["a", "b"]},
+            "page": {"type": "integer", "description": "d"},
+        }
+        assert schema["required"] == ["color"]
+
+    def test_optional_enum_reference_resolves_from_tool_schema(self) -> None:
+        class Color(Enum):
+            RED = "red"
+            BLUE = "blue"
+
+        @tool
+        def paint(color: Color | None = None) -> str:
+            return "ok"
+
+        schema = get_tools()["paint"][0].parameters
+        reference = schema["properties"]["color"]["anyOf"][0]["$ref"]
+        target = schema
+        for part in reference.removeprefix("#/").split("/"):
+            target = target[part]
+        assert target["enum"] == ["red", "blue"]
+
+    def test_type_without_json_schema_falls_back_to_string(self) -> None:
+        class Connection:
+            pass
+
+        @tool
+        def query(connection: Connection) -> str:
+            return "ok"
+
+        schema = get_tools()["query"][0].parameters
+        assert schema["properties"] == {"connection": {"type": "string"}}
 
     async def test_direct_calls_keep_typed_inputs_and_async_registration(self) -> None:
         validations: list[int] = []
