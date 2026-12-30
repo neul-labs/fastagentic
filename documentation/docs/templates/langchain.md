@@ -47,7 +47,7 @@ my-agent/
 """FastAgentic application entry point."""
 import os
 from fastagentic import App
-from fastagentic.protocols import enable_mcp, enable_a2a
+from fastagentic.protocols import configure_mcp, configure_a2a
 from fastagentic.adapters.langchain import LangChainAdapter
 
 from chains.qa import qa_chain
@@ -62,8 +62,8 @@ app = App(
     durable_store=os.getenv("DURABLE_STORE", "redis://localhost:6379"),
 )
 
-enable_mcp(app, tasks_enabled=True)
-enable_a2a(app)
+configure_mcp(app)
+configure_a2a(app)
 
 
 # RAG chain endpoint
