@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastagentic.adapters.base import AdapterContext, BaseAdapter
 from fastagentic.types import StreamEvent, StreamEventType
@@ -73,7 +73,9 @@ class PydanticAIAdapter(BaseAdapter):
         # Check for resume from checkpoint
         checkpoint = await self.on_resume(adapter_ctx)
         if checkpoint:
-            adapter_ctx.state["message_history"] = checkpoint.get("messages", [])
+            adapter_ctx.state["message_history"] = self._restore_messages(
+                checkpoint.get("messages", [])
+            )
             adapter_ctx.agent_ctx.run.mark_resumed()
 
         # Extract message from input
@@ -100,18 +102,7 @@ class PydanticAIAdapter(BaseAdapter):
             adapter_ctx.agent_ctx.usage.total_tokens += usage.total_tokens or 0
 
         # Create checkpoint with final state
-        messages = []
-        if hasattr(result, "all_messages"):
-            try:
-                messages = [
-                    {
-                        "role": getattr(m, "role", "unknown"),
-                        "content": getattr(m, "content", str(m)),
-                    }
-                    for m in result.all_messages()
-                ]
-            except Exception:
-                logger.warning("Failed to serialize result messages for checkpoint")
+        messages = self._serialize_messages(result)
 
         await self.on_checkpoint(
             {
@@ -145,7 +136,9 @@ class PydanticAIAdapter(BaseAdapter):
         # Check for resume from checkpoint
         checkpoint = await self.on_resume(adapter_ctx)
         if checkpoint:
-            adapter_ctx.state["message_history"] = checkpoint.get("messages", [])
+            adapter_ctx.state["message_history"] = self._restore_messages(
+                checkpoint.get("messages", [])
+            )
             adapter_ctx.agent_ctx.run.mark_resumed()
             yield StreamEvent(
                 type=StreamEventType.NODE_START,
@@ -186,18 +179,7 @@ class PydanticAIAdapter(BaseAdapter):
                     adapter_ctx.agent_ctx.usage.total_tokens += usage.total_tokens or 0
 
                 # Create checkpoint with final state
-                messages = []
-                if hasattr(result, "all_messages"):
-                    try:
-                        messages = [
-                            {
-                                "role": getattr(m, "role", "unknown"),
-                                "content": getattr(m, "content", str(m)),
-                            }
-                            for m in result.all_messages()
-                        ]
-                    except Exception:
-                        pass
+                messages = self._serialize_messages(result)
 
                 await self.on_checkpoint(
                     {
@@ -260,7 +242,9 @@ class PydanticAIAdapter(BaseAdapter):
         # Check for resume from checkpoint
         checkpoint = await self.on_resume(adapter_ctx)
         if checkpoint:
-            adapter_ctx.state["message_history"] = checkpoint.get("messages", [])
+            adapter_ctx.state["message_history"] = self._restore_messages(
+                checkpoint.get("messages", [])
+            )
             adapter_ctx.agent_ctx.run.mark_resumed()
             yield StreamEvent(
                 type=StreamEventType.NODE_START,
@@ -333,7 +317,7 @@ class PydanticAIAdapter(BaseAdapter):
                                 await self.on_checkpoint(
                                     {
                                         "state": {"step": "tool_complete", "tool_name": tool_name},
-                                        "messages": accumulated_messages.copy(),
+                                        "messages": self._serialize_messages(result),
                                         "tool_calls": tool_calls.copy(),
                                     },
                                     adapter_ctx,
@@ -362,10 +346,11 @@ class PydanticAIAdapter(BaseAdapter):
                 final_result = await result.get_data()
 
                 # Final checkpoint
+                final_messages = self._serialize_messages(result)
                 await self.on_checkpoint(
                     {
                         "state": {"completed": True},
-                        "messages": accumulated_messages,
+                        "messages": final_messages,
                         "tool_calls": tool_calls,
                         "context": {
                             "result": (
@@ -402,6 +387,53 @@ class PydanticAIAdapter(BaseAdapter):
                 data={"error": str(e)},
                 run_id=adapter_ctx.run_id,
             )
+
+    @staticmethod
+    def _serialize_messages(result: Any) -> list[dict[str, Any]]:
+        """Serialize a run result's messages so a checkpoint can restore them.
+
+        Uses PydanticAI's own ``ModelMessagesTypeAdapter`` (imported lazily,
+        since pydantic-ai is an optional dependency) so the checkpoint holds
+        JSON-safe dicts that ``_restore_messages`` can turn back into real
+        ``ModelMessage`` objects. Returns an empty list if the result has no
+        messages or they cannot be serialized.
+        """
+        try:
+            if not hasattr(result, "all_messages"):
+                return []
+            from pydantic_ai.messages import ModelMessagesTypeAdapter
+
+            return cast(
+                "list[dict[str, Any]]",
+                ModelMessagesTypeAdapter.dump_python(list(result.all_messages()), mode="json"),
+            )
+        except Exception:
+            logger.warning("Failed to serialize result messages for checkpoint", exc_info=True)
+            return []
+
+    @staticmethod
+    def _restore_messages(data: Any) -> list[Any]:
+        """Restore checkpointed messages as ``ModelMessage`` objects.
+
+        ``agent.run(message_history=...)`` expects ``ModelMessage`` objects,
+        not the plain dicts stored in a checkpoint, so validate the stored
+        data back through ``ModelMessagesTypeAdapter``. Checkpoints written
+        before this format (role/content dicts) cannot be restored; those
+        return an empty history instead of crashing the resumed run.
+        """
+        if not data:
+            return []
+        try:
+            from pydantic_ai.messages import ModelMessagesTypeAdapter
+
+            return ModelMessagesTypeAdapter.validate_python(data)
+        except Exception:
+            logger.warning(
+                "Checkpoint messages could not be restored as ModelMessage "
+                "objects; resuming without message history",
+                exc_info=True,
+            )
+            return []
 
     def _extract_message(self, input: Any) -> str:
         """Extract the message string from various input formats."""
