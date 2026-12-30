@@ -94,6 +94,8 @@ dev = [
     "httpx>=0.28.0",
     # Lets the hook dispatch tests run a real LangChain chat model.
     "langchain-core>=0.3.0",
+    # Lets the PydanticAI message-history tests run a real agent (TestModel).
+    "pydantic-ai>=0.0.30",
 ]
 
 # Fuzzy and mutation testing
