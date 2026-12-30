@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 
 import pytest
+from structlog.testing import capture_logs
 
 from fastagentic.context import UsageInfo, UserInfo
 from fastagentic.cost.hooks import CostTrackingHook
@@ -327,6 +328,76 @@ class TestGetPricing:
     @pytest.mark.parametrize("model", ["gpt", "claude-3", "unknown-model"])
     def test_partial_or_unknown_name_has_no_pricing(self, model):
         assert CostTracker().get_pricing(model) is None
+
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("openai/gpt-4o", "gpt-4o"),
+            ("openai:gpt-4o", "gpt-4o"),
+            ("anthropic/claude-3-5-haiku-20241022", "claude-3-5-haiku-20241022"),
+            ("anthropic/claude-3-5-sonnet-20241022", "claude-3-5-sonnet-20241022"),
+            ("openai/gpt-4o-mini-2024-07-18", "gpt-4o-mini"),
+            ("openai:gpt-4o-mini-2024-07-18", "gpt-4o-mini"),
+        ],
+    )
+    def test_provider_prefixed_model_resolves_to_bare_pricing(self, model, expected):
+        assert CostTracker().get_pricing(model) == DEFAULT_PRICING[expected]
+
+    def test_exact_prefixed_pricing_wins_over_stripped_fallback(self):
+        custom = ModelPricing("openai/gpt-4o", 0.5, 1.0)
+        tracker = CostTracker(pricing={"openai/gpt-4o": custom})
+        assert tracker.get_pricing("openai/gpt-4o") == custom
+
+    @pytest.mark.parametrize(
+        "model",
+        ["", "openai/", ":gpt-4o", "openai/unknown-model", "bedrock/unknown:0"],
+    )
+    def test_empty_or_prefixed_unknown_model_has_no_pricing(self, model):
+        assert CostTracker().get_pricing(model) is None
+
+    def test_calculate_cost_prices_provider_prefixed_models(self):
+        tracker = CostTracker()
+        bare_gpt = tracker.calculate_cost("gpt-4o", 1000, 500)
+        assert tracker.calculate_cost("openai/gpt-4o", 1000, 500) == pytest.approx(bare_gpt)
+        assert tracker.calculate_cost("openai:gpt-4o", 1000, 500) == pytest.approx(bare_gpt)
+
+        bare_haiku = tracker.calculate_cost("claude-3-5-haiku-20241022", 1000, 500)
+        assert tracker.calculate_cost(
+            "anthropic/claude-3-5-haiku-20241022", 1000, 500
+        ) == pytest.approx(bare_haiku)
+        assert bare_haiku > 0
+
+    def test_unknown_model_logs_warning_once(self):
+        tracker = CostTracker()
+        with capture_logs() as logs:
+            assert tracker.calculate_cost("unknown-model", 1000, 500) == 0.0
+            assert tracker.calculate_cost("unknown-model", 2000, 1000) == 0.0
+            assert tracker.calculate_cost("openai/unknown-model", 500, 250) == 0.0
+            assert tracker.calculate_cost("openai/unknown-model", 500, 250) == 0.0
+
+        assert logs == [
+            {
+                "event": "No pricing found for model; returning 0.0",
+                "log_level": "warning",
+                "model": "unknown-model",
+            },
+            {
+                "event": "No pricing found for model; returning 0.0",
+                "log_level": "warning",
+                "model": "openai/unknown-model",
+            },
+        ]
+
+    def test_adding_pricing_clears_warned_state(self):
+        tracker = CostTracker()
+        with capture_logs() as logs:
+            assert tracker.calculate_cost("custom-later", 1000, 0) == 0.0
+        assert len(logs) == 1
+
+        tracker.add_pricing(ModelPricing("custom-later", 0.01, 0.02))
+        with capture_logs() as logs:
+            assert tracker.calculate_cost("custom-later", 1000, 0) == pytest.approx(0.01)
+        assert logs == []
 
 
 class TestCostAggregation:

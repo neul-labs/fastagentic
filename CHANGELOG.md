@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CostTracker.get_pricing` strips a leading `provider/` or `provider:` segment when no direct match exists so provider-prefixed model names (e.g. `openai/gpt-4o`, `openai:gpt-4o`, `anthropic/claude-3-5-haiku-20241022`) resolve to bare-name pricing, and `CostTracker.calculate_cost` logs a warning once per unknown model name (#56).
 - `LangGraphAdapter` "updates" streaming now reports interrupts as a `MESSAGE` event and no longer checkpoints nodes that return `None` (#29).
 - `/ready` reports an initialized PostgreSQL durable store as ready, and its engine is now disposed on shutdown (#43).
 - `RateLimit` now evicts idle/expired request and token buckets (including via a periodic sweep every 1,000 calls) and uses `time.monotonic()` instead of `time.time()` (#57).

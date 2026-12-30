@@ -8,6 +8,10 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Protocol
 
+import structlog
+
+logger = structlog.get_logger()
+
 
 @dataclass
 class ModelPricing:
@@ -288,6 +292,7 @@ class CostTracker:
         """
         self._store = store or InMemoryCostStore()
         self._pricing = {**DEFAULT_PRICING}
+        self._warned_unknown_models: set[str] = set()
         if pricing:
             self._pricing.update({p.model: p for p in pricing.values()})
 
@@ -335,6 +340,31 @@ class CostTracker:
             pricing: Model pricing configuration
         """
         self._pricing[pricing.model] = pricing
+        self._warned_unknown_models.discard(pricing.model)
+
+    @staticmethod
+    def _strip_provider_prefix(model: str) -> str | None:
+        """Strip a leading ``provider/`` or ``provider:`` segment if present."""
+        indices = [idx for idx in (model.find("/"), model.find(":")) if idx > 0]
+        if not indices:
+            return None
+        stripped = model[min(indices) + 1 :]
+        return stripped or None
+
+    def _lookup_pricing(self, model: str) -> ModelPricing | None:
+        if not model:
+            return None
+        # Try exact match first
+        if model in self._pricing:
+            return self._pricing[model]
+
+        # Versioned ids such as "gpt-4o-mini-2024-07-18": use the longest known
+        # name the model starts with, so "gpt-4o-mini" wins over "gpt-4o".
+        matches = [name for name in self._pricing if name and model.startswith(name)]
+        if matches:
+            return self._pricing[max(matches, key=len)]
+
+        return None
 
     def get_pricing(self, model: str) -> ModelPricing | None:
         """Get pricing for a model.
@@ -345,15 +375,13 @@ class CostTracker:
         Returns:
             ModelPricing or None if not found
         """
-        # Try exact match first
-        if model in self._pricing:
-            return self._pricing[model]
+        pricing = self._lookup_pricing(model)
+        if pricing is not None:
+            return pricing
 
-        # Versioned ids such as "gpt-4o-mini-2024-07-18": use the longest known
-        # name the model starts with, so "gpt-4o-mini" wins over "gpt-4o".
-        matches = [name for name in self._pricing if model.startswith(name)]
-        if matches:
-            return self._pricing[max(matches, key=len)]
+        stripped = self._strip_provider_prefix(model)
+        if stripped is not None:
+            return self._lookup_pricing(stripped)
 
         return None
 
@@ -377,6 +405,9 @@ class CostTracker:
         """
         pricing = self.get_pricing(model)
         if pricing is None:
+            if model not in self._warned_unknown_models:
+                self._warned_unknown_models.add(model)
+                logger.warning("No pricing found for model; returning 0.0", model=model)
             return 0.0
         return pricing.calculate_cost(input_tokens, output_tokens, cached_tokens)
 
