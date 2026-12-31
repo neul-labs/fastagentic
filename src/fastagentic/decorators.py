@@ -119,7 +119,7 @@ def _extract_parameters_from_signature(
                 if model_adapters is not None:
                     model_adapters[name] = adapter
         else:
-            properties[name] = _type_to_json_schema(param_type)
+            properties[name] = _parameter_schema(name, param_type)
 
         if param.default is inspect.Parameter.empty:
             required.append(name)
@@ -129,6 +129,18 @@ def _extract_parameters_from_signature(
         "properties": properties,
         "required": required,
     }
+
+
+def _parameter_schema(name: str, annotation: Any) -> dict[str, Any]:
+    """Describe one parameter with Pydantic, or with the basic mapping if it cannot."""
+    if annotation is Any or isinstance(annotation, str):
+        return _type_to_json_schema(annotation)
+    try:
+        return TypeAdapter(annotation).json_schema(
+            ref_template=f"#/properties/{name}/$defs/{{model}}"
+        )
+    except PydanticUserError:
+        return _type_to_json_schema(annotation)
 
 
 def _type_to_json_schema(python_type: Any) -> dict[str, Any]:
