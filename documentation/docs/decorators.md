@@ -9,6 +9,14 @@ FastAgentic exposes decorators that make tools, resources, prompts, and agent wo
 - **Examples** provide documentation snippets for OpenAPI and MCP discovery.
 - **Traits** such as streaming or durability propagate to all transports.
 
+### Duplicate Registrations
+
+`@tool`, `@resource`, and `@prompt` each have a separate registry keyed by `name`, which defaults to the function name. `@agent_endpoint` uses the endpoint path as its key.
+
+When a different function takes an existing key in the same registry, FastAgentic emits a `UserWarning` identifying the previous handler, then replaces it with the new one. Registering the same function object again is silent.
+
+For example, if two modules each define a tool called `search`, give them distinct names such as `@tool(name="search_catalog")` and `@tool(name="search_tickets")` to keep both available.
+
 ## `App`
 
 ```python

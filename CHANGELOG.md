@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- FastAgentic now warns when a different function reuses a tool name, resource name, prompt name, or agent endpoint path. The latest registration still wins (#77).
 - `run_opaque` reuses a cached result only when the agent, its arguments, the registered hooks and the optional policy fingerprint all match.
 - Request, response, error, tool, LLM, node and checkpoint hooks are now dispatched; a hook rejection stops the action (HTTP 403 for agent endpoints).
 - `CheckpointManager` continues the sequence after checkpoints already stored for a run.

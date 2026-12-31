@@ -1,14 +1,22 @@
 """Tests for FastAgentic decorators."""
 
 import inspect
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 from unittest.mock import AsyncMock
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, model_validator
 
-from fastagentic import App, prompt, resource, tool
-from fastagentic.decorators import get_prompts, get_resources, get_tools, reset_registries
+from fastagentic import App, agent_endpoint, prompt, resource, tool
+from fastagentic.decorators import (
+    get_endpoints,
+    get_prompts,
+    get_resources,
+    get_tools,
+    reset_registries,
+)
 from fastagentic.protocols.mcp import configure_mcp
 from fastagentic.protocols.mcp_stdio import MCPStdioTransport
 from tests.postponed_tools import (
@@ -17,6 +25,13 @@ from tests.postponed_tools import (
     register_pending_tool,
     register_scale_tool,
 )
+
+
+@pytest.fixture(autouse=True)
+def clean_registries() -> Iterator[None]:
+    reset_registries()
+    yield
+    reset_registries()
 
 
 class TestToolDecorator:
@@ -220,3 +235,77 @@ class TestPromptDecorator:
         assert defn.description == "A test prompt"
         assert len(defn.arguments) == 1
         assert defn.arguments[0]["name"] == "context"
+
+
+Handler = Callable[[], str]
+
+
+@pytest.mark.filterwarnings("error::UserWarning")
+@pytest.mark.parametrize(
+    ("register", "get_registry", "key"),
+    [
+        (tool(name="search"), get_tools, "search"),
+        (resource(name="search"), get_resources, "search"),
+        (prompt(name="search"), get_prompts, "search"),
+        (agent_endpoint("/search"), get_endpoints, "/search"),
+    ],
+)
+def test_duplicate_registration(
+    register: Callable[[Handler], Handler],
+    get_registry: Callable[[], Mapping[str, tuple[object, Handler]]],
+    key: str,
+) -> None:
+    def first() -> str:
+        return "first"
+
+    def second() -> str:
+        return "second"
+
+    register(first)
+    register(first)
+    assert get_registry()[key][1] is first
+
+    with pytest.warns(UserWarning) as caught:
+        register(second)
+
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+    original = f"{first.__module__}.{first.__qualname__}"
+    assert f"'{key}' is already registered by {original}; replacing it" in str(caught[0].message)
+    assert get_registry()[key][1] is second
+
+
+@pytest.mark.parametrize("register", [tool, resource, prompt])
+def test_bare_decorator_warning_points_to_caller(register: Callable[[Handler], Handler]) -> None:
+    def make_search() -> Handler:
+        def search() -> str:
+            return "result"
+
+        return search
+
+    register(make_search())
+    with pytest.warns(UserWarning, match="'search'") as caught:
+        register(make_search())
+
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+
+
+@pytest.mark.filterwarnings("error::UserWarning")
+def test_same_name_in_separate_registries_and_paths() -> None:
+    @tool(name="search")
+    def find_items() -> None: ...
+
+    @resource(name="search")
+    def items() -> None: ...
+
+    @prompt(name="search")
+    def query() -> None: ...
+
+    @agent_endpoint("/items", name="search")
+    def search_items() -> None: ...
+
+    @agent_endpoint("/tickets", name="search")
+    def search_tickets() -> None: ...
+
+    assert set(get_endpoints()) == {"/items", "/tickets"}

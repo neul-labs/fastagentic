@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import warnings
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, ParamSpec, TypeVar, get_args, get_origin, get_type_hints, overload
@@ -59,6 +60,27 @@ def reset_registries() -> None:
     _resources = {}
     _prompts = {}
     _endpoints = {}
+
+
+def _warn_on_duplicate(
+    existing: tuple[object, Callable[..., Any]] | None,
+    key: str,
+    fn: Callable[..., Any],
+    kind: str,
+    *,
+    bare: bool = False,
+) -> None:
+    if existing is None or existing[1] is fn:
+        return
+
+    old_fn = existing[1]
+    module = getattr(old_fn, "__module__", type(old_fn).__module__)
+    qualname = getattr(old_fn, "__qualname__", type(old_fn).__qualname__)
+    warnings.warn(
+        f"{kind} '{key}' is already registered by {module}.{qualname}; replacing it",
+        # Bare decorators call the inner decorator through one extra frame.
+        stacklevel=4 if bare else 3,
+    )
 
 
 def _tool_hints(func: Callable[..., Any]) -> dict[str, Any]:
@@ -207,6 +229,7 @@ def tool(
         )
 
         definition._model_adapters = model_adapters
+        _warn_on_duplicate(_tools.get(tool_name), tool_name, fn, "Tool", bare=func is not None)
         _tools[tool_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -271,6 +294,9 @@ def resource(
             cache_ttl=cache_ttl,
         )
 
+        _warn_on_duplicate(
+            _resources.get(resource_name), resource_name, fn, "Resource", bare=func is not None
+        )
         _resources[resource_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -340,6 +366,9 @@ def prompt(
             arguments=prompt_arguments,
         )
 
+        _warn_on_duplicate(
+            _prompts.get(prompt_name), prompt_name, fn, "Prompt", bare=func is not None
+        )
         _prompts[prompt_name] = (definition, fn)
 
         @functools.wraps(fn)
@@ -402,6 +431,7 @@ def agent_endpoint(
             scopes=scopes or [],
         )
 
+        _warn_on_duplicate(_endpoints.get(path), path, fn, "Endpoint")
         _endpoints[path] = (definition, fn)
 
         @functools.wraps(fn)
