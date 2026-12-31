@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Token and tool streaming on the CrewAI events bus.
 - CrewAI token counts now contribute to the run's usage totals, including streaming calls (#40).
 - S3 checkpoint deletion now removes only the targeted checkpoint.
+- MCP prompt requests now return HTTP 400 before rendering if `arguments` is not an object, omits a required argument or includes an unknown one (#52).
 - MCP setup commands and docs.
 - Redis durable stores now accept TLS (`rediss://`) and Unix socket (`unix://`) URLs. Unsupported URL schemes produce a warning (#44).
 - Helm runtime chart rendering and health probes.
