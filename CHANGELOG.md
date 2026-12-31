@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redis durable stores now accept TLS (`rediss://`) and Unix socket (`unix://`) URLs. Unsupported URL schemes produce a warning (#44).
 - Helm runtime chart rendering and health probes.
 - Export `VariableType` from `fastagentic.prompts` and `InMemoryWorkerRegistry` from `fastagentic.cluster`, and correct related documentation imports.
+- The template documentation now uses `configure_mcp` and `configure_a2a` in the generated project's entry point, matching what `fastagentic.protocols` exports. (#168)
 
 ## [1.2.2] - 2026-05-06
 
