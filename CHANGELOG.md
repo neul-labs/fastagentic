@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `fastagentic new` template pages now import and call `configure_mcp` and `configure_a2a` instead of the nonexistent `enable_mcp` / `enable_a2a`, and no longer pass `tasks_enabled` to `configure_mcp` (#168).
 - `LangGraphAdapter` "updates" streaming now reports interrupts as a `MESSAGE` event and no longer checkpoints nodes that return `None` (#29).
 - `/ready` reports an initialized PostgreSQL durable store as ready, and its engine is now disposed on shutdown (#43).
 - `RateLimit` now evicts idle/expired request and token buckets (including via a periodic sweep every 1,000 calls) and uses `time.monotonic()` instead of `time.time()` (#57).
