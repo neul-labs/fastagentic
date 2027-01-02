@@ -139,7 +139,8 @@ async def test_multi_mode_messages_and_updates_emits_tokens_and_checkpoints():
     assert token_events[1].data == {"content": "there", "node": "chat"}
     assert token_events[2].data == {"node": "chat", "updates": {"messages": ["Hi there"]}}
     assert len(checkpoint_events) == 1
-    assert checkpoint_events[0].data == {"node": "chat"}
+    assert checkpoint_events[0].data["node"] == "chat"
+    assert checkpoint_events[0].data["checkpoint_id"]
     assert done_event.type == StreamEventType.DONE
     assert done_event.data == {"result": {"messages": ["Hi there"]}}
 
