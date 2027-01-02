@@ -165,7 +165,12 @@ adapter = LangChainAdapter(chain).with_stream_mode("events")
 
 ## Checkpoint State
 
-The adapter automatically creates checkpoints containing:
+The final checkpoint from `invoke()` stores the result in `context.result`.
+For example, `AIMessage(content="Booked")` becomes `{"output": "Booked", "type": "ai"}`.
+Pydantic models use `model_dump(mode="json")`, and dictionaries stay unchanged.
+The caller still receives the original result.
+
+Here is an example of a streaming checkpoint in events mode.
 
 ```python
 {
