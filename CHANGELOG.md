@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `run_opaque` reuses a cached result only when the agent, its arguments, the registered hooks and the optional policy fingerprint all match.
 - Request, response, error, tool, LLM, node and checkpoint hooks are now dispatched; a hook rejection stops the action (HTTP 403 for agent endpoints).
 - `CheckpointManager` continues the sequence after checkpoints already stored for a run.
+- The `pydanticai` extra now requires `pydantic-ai>=1.32` (was `>=0.0.30`); users pinned to an older release will need to upgrade.
+- PydanticAI `stream()` now emits TOKEN events as deltas (`stream_text(delta=True)`); previously each event carried the full text so far.
+- PydanticAI `stream_with_tools()` now uses `run_stream_events()`, and the tool-complete checkpoint waits until every parallel tool call has returned.
 
 ### Fixed
 
