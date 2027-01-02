@@ -127,7 +127,27 @@ node_start: {name: "write"}
 **State Checkpointing**
 
 In `stream_mode="updates"`, `stream()` emits a `checkpoint` event with
-`{"node": node_name}` for each node selected by `checkpoint_nodes` (all by default).
+`{"node": node_name, "checkpoint_id": checkpoint_id}` for each node selected by
+`checkpoint_nodes` (all by default). Pass that ID to `resume_from()` with the same
+context, which holds the run's checkpoints:
+
+```python
+from fastagentic.types import StreamEventType
+
+adapter = LangGraphAdapter(graph, stream_mode="updates")
+
+checkpoint_id = None
+async for event in adapter.stream(input, ctx):
+    if event.type == StreamEventType.CHECKPOINT and checkpoint_id is None:
+        checkpoint_id = event.data["checkpoint_id"]  # first checkpoint
+
+if checkpoint_id:
+    async for event in adapter.resume_from(checkpoint_id, {"x": "new"}, ctx):
+        print(event.type, event.data)
+```
+
+The graph receives the checkpoint's saved node updates merged with the new input;
+new values win. Updates from other nodes are not included.
 Use `stream_events()` for detailed model and tool events.
 
 ```bash
