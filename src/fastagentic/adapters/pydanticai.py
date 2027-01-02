@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastagentic.adapters.base import AdapterContext, BaseAdapter
 from fastagentic.types import StreamEvent, StreamEventType
@@ -73,7 +73,9 @@ class PydanticAIAdapter(BaseAdapter):
         # Check for resume from checkpoint
         checkpoint = await self.on_resume(adapter_ctx)
         if checkpoint:
-            adapter_ctx.state["message_history"] = checkpoint.get("messages", [])
+            adapter_ctx.state["message_history"] = self._restore_messages(
+                checkpoint.get("messages", [])
+            )
             adapter_ctx.agent_ctx.run.mark_resumed()
 
         # Extract message from input
@@ -92,26 +94,10 @@ class PydanticAIAdapter(BaseAdapter):
         # Run the agent
         result = await self.agent.run(message, **kwargs)
 
-        # Track usage
-        if hasattr(result, "usage"):
-            usage = result.usage()
-            adapter_ctx.agent_ctx.usage.input_tokens += usage.request_tokens or 0
-            adapter_ctx.agent_ctx.usage.output_tokens += usage.response_tokens or 0
-            adapter_ctx.agent_ctx.usage.total_tokens += usage.total_tokens or 0
+        self._track_usage(result, adapter_ctx)
 
         # Create checkpoint with final state
-        messages = []
-        if hasattr(result, "all_messages"):
-            try:
-                messages = [
-                    {
-                        "role": getattr(m, "role", "unknown"),
-                        "content": getattr(m, "content", str(m)),
-                    }
-                    for m in result.all_messages()
-                ]
-            except Exception:
-                logger.warning("Failed to serialize result messages for checkpoint")
+        messages = self._serialize_messages(result)
 
         await self.on_checkpoint(
             {
@@ -119,16 +105,16 @@ class PydanticAIAdapter(BaseAdapter):
                 "messages": messages,
                 "context": {
                     "result": (
-                        result.data.model_dump()
-                        if hasattr(result.data, "model_dump")
-                        else result.data
+                        result.output.model_dump()
+                        if hasattr(result.output, "model_dump")
+                        else result.output
                     )
                 },
             },
             adapter_ctx,
         )
 
-        return result.data
+        return result.output
 
     async def stream(self, input: Any, ctx: AdapterContext | Any) -> AsyncIterator[StreamEvent]:
         """Stream events from the PydanticAI agent.
@@ -145,7 +131,9 @@ class PydanticAIAdapter(BaseAdapter):
         # Check for resume from checkpoint
         checkpoint = await self.on_resume(adapter_ctx)
         if checkpoint:
-            adapter_ctx.state["message_history"] = checkpoint.get("messages", [])
+            adapter_ctx.state["message_history"] = self._restore_messages(
+                checkpoint.get("messages", [])
+            )
             adapter_ctx.agent_ctx.run.mark_resumed()
             yield StreamEvent(
                 type=StreamEventType.NODE_START,
@@ -168,7 +156,7 @@ class PydanticAIAdapter(BaseAdapter):
         try:
             async with self.agent.run_stream(message, **kwargs) as result:
                 # Stream text chunks
-                async for text in result.stream_text():
+                async for text in result.stream_text(delta=True):
                     yield StreamEvent(
                         type=StreamEventType.TOKEN,
                         data={"content": text},
@@ -176,28 +164,12 @@ class PydanticAIAdapter(BaseAdapter):
                     )
 
                 # Get the final result
-                final_result = await result.get_data()
+                final_result = await result.get_output()
 
-                # Track usage
-                if hasattr(result, "usage"):
-                    usage = result.usage()
-                    adapter_ctx.agent_ctx.usage.input_tokens += usage.request_tokens or 0
-                    adapter_ctx.agent_ctx.usage.output_tokens += usage.response_tokens or 0
-                    adapter_ctx.agent_ctx.usage.total_tokens += usage.total_tokens or 0
+                self._track_usage(result, adapter_ctx)
 
                 # Create checkpoint with final state
-                messages = []
-                if hasattr(result, "all_messages"):
-                    try:
-                        messages = [
-                            {
-                                "role": getattr(m, "role", "unknown"),
-                                "content": getattr(m, "content", str(m)),
-                            }
-                            for m in result.all_messages()
-                        ]
-                    except Exception:
-                        pass
+                messages = self._serialize_messages(result)
 
                 await self.on_checkpoint(
                     {
@@ -260,7 +232,9 @@ class PydanticAIAdapter(BaseAdapter):
         # Check for resume from checkpoint
         checkpoint = await self.on_resume(adapter_ctx)
         if checkpoint:
-            adapter_ctx.state["message_history"] = checkpoint.get("messages", [])
+            adapter_ctx.state["message_history"] = self._restore_messages(
+                checkpoint.get("messages", [])
+            )
             adapter_ctx.agent_ctx.run.mark_resumed()
             yield StreamEvent(
                 type=StreamEventType.NODE_START,
@@ -278,123 +252,169 @@ class PydanticAIAdapter(BaseAdapter):
 
         kwargs["message_history"] = adapter_ctx.state.get("message_history")
 
-        # Track tool calls and messages for checkpointing
-        accumulated_messages: list[dict[str, Any]] = []
         tool_calls: list[dict[str, Any]] = []
+        final_result: Any = None
+        final_run_result: Any = None
 
         try:
-            async with self.agent.run_stream(message, **kwargs) as result:
-                # Stream structured messages for detailed events
-                async for msg in result.stream_structured():
-                    if hasattr(msg, "role"):
-                        if msg.role == "tool-call":
-                            tool_name = getattr(msg, "tool_name", "unknown")
-                            tool_input = getattr(msg, "args", {})
-                            tool_calls.append({"name": tool_name, "input": tool_input})
-                            accumulated_messages.append(
-                                {
-                                    "role": "tool-call",
-                                    "tool_name": tool_name,
-                                    "args": tool_input,
-                                }
-                            )
+            # Lazy imports: pydantic-ai is an optional dependency, and this
+            # method can only be reached with a real Agent anyway.
+            from pydantic_ai.messages import (
+                FunctionToolCallEvent,
+                FunctionToolResultEvent,
+                ModelRequest,
+                ModelResponse,
+                PartDeltaEvent,
+                PartStartEvent,
+                TextPart,
+                TextPartDelta,
+                UserPromptPart,
+            )
+            from pydantic_ai.run import AgentRunResultEvent
 
-                            yield StreamEvent(
-                                type=StreamEventType.TOOL_CALL,
-                                data={
-                                    "name": tool_name,
-                                    "input": tool_input,
-                                },
-                                run_id=adapter_ctx.run_id,
-                            )
+            # Messages accumulated so far, so a tool-complete checkpoint
+            # holds restorable ModelMessage history (prompt, tool call,
+            # tool return) even though the run has not finished yet. The
+            # reconstructed mid-run messages lose response metadata (model
+            # name, finish reason); the final checkpoint, taken from the
+            # run result's all_messages(), is exact.
+            accumulated_messages: list[Any] = list(adapter_ctx.state.get("message_history") or [])
+            accumulated_messages.append(ModelRequest(parts=[UserPromptPart(content=message)]))
+            # Buffer parallel tool calls/results so the checkpointed
+            # history is one ModelResponse of calls followed by one
+            # ModelRequest of returns, never dangling unanswered calls.
+            pending_call_parts: list[Any] = []
+            pending_result_parts: list[Any] = []
+            outstanding_call_ids: set[Any] = set()
 
-                        elif msg.role == "tool-return":
-                            tool_name = getattr(msg, "tool_name", "unknown")
-                            tool_output = getattr(msg, "content", None)
-                            accumulated_messages.append(
-                                {
-                                    "role": "tool-return",
-                                    "tool_name": tool_name,
-                                    "content": tool_output,
-                                }
-                            )
+            async for event in self.agent.run_stream_events(message, **kwargs):
+                if isinstance(event, FunctionToolCallEvent):
+                    part = event.part
+                    tool_name = getattr(part, "tool_name", "unknown")
+                    try:
+                        tool_input = (
+                            part.args_as_dict()
+                            if hasattr(part, "args_as_dict")
+                            else getattr(part, "args", {})
+                        )
+                    except Exception:
+                        tool_input = getattr(part, "args", {})
+                    tool_calls.append({"name": tool_name, "input": tool_input})
+                    pending_call_parts.append(part)
+                    outstanding_call_ids.add(getattr(part, "tool_call_id", None))
 
-                            yield StreamEvent(
-                                type=StreamEventType.TOOL_RESULT,
-                                data={
-                                    "name": tool_name,
-                                    "output": tool_output,
-                                },
-                                run_id=adapter_ctx.run_id,
-                            )
-
-                            # Checkpoint after tool result if configured
-                            if self.checkpoint_on_tool:
-                                await self.on_checkpoint(
-                                    {
-                                        "state": {"step": "tool_complete", "tool_name": tool_name},
-                                        "messages": accumulated_messages.copy(),
-                                        "tool_calls": tool_calls.copy(),
-                                    },
-                                    adapter_ctx,
-                                )
-                                yield StreamEvent(
-                                    type=StreamEventType.CHECKPOINT,
-                                    data={"step": "tool_complete", "tool_name": tool_name},
-                                    run_id=adapter_ctx.run_id,
-                                )
-                    else:
-                        # Text content
-                        content = getattr(msg, "content", str(msg))
-                        if content:
-                            accumulated_messages.append(
-                                {
-                                    "role": "assistant",
-                                    "content": content,
-                                }
-                            )
-                            yield StreamEvent(
-                                type=StreamEventType.TOKEN,
-                                data={"content": content},
-                                run_id=adapter_ctx.run_id,
-                            )
-
-                final_result = await result.get_data()
-
-                # Final checkpoint
-                await self.on_checkpoint(
-                    {
-                        "state": {"completed": True},
-                        "messages": accumulated_messages,
-                        "tool_calls": tool_calls,
-                        "context": {
-                            "result": (
-                                final_result.model_dump()
-                                if hasattr(final_result, "model_dump")
-                                else final_result
-                            )
+                    yield StreamEvent(
+                        type=StreamEventType.TOOL_CALL,
+                        data={
+                            "name": tool_name,
+                            "input": tool_input,
                         },
-                    },
-                    adapter_ctx,
-                )
+                        run_id=adapter_ctx.run_id,
+                    )
 
+                elif isinstance(event, FunctionToolResultEvent):
+                    part = event.result
+                    tool_name = getattr(part, "tool_name", None) or "unknown"
+                    tool_output = getattr(part, "content", None)
+                    if pending_call_parts:
+                        accumulated_messages.append(ModelResponse(parts=pending_call_parts))
+                        pending_call_parts = []
+                    pending_result_parts.append(part)
+                    outstanding_call_ids.discard(getattr(part, "tool_call_id", None))
+
+                    yield StreamEvent(
+                        type=StreamEventType.TOOL_RESULT,
+                        data={
+                            "name": tool_name,
+                            "output": tool_output,
+                        },
+                        run_id=adapter_ctx.run_id,
+                    )
+
+                    # Checkpoint after tool results if configured, once no
+                    # tool calls are outstanding.
+                    if not outstanding_call_ids:
+                        accumulated_messages.append(ModelRequest(parts=pending_result_parts))
+                        pending_result_parts = []
+                        if self.checkpoint_on_tool:
+                            await self.on_checkpoint(
+                                {
+                                    "state": {"step": "tool_complete", "tool_name": tool_name},
+                                    "messages": self._serialize_message_list(accumulated_messages),
+                                    "tool_calls": tool_calls.copy(),
+                                },
+                                adapter_ctx,
+                            )
+                            yield StreamEvent(
+                                type=StreamEventType.CHECKPOINT,
+                                data={"step": "tool_complete", "tool_name": tool_name},
+                                run_id=adapter_ctx.run_id,
+                            )
+
+                elif isinstance(event, PartStartEvent):
+                    if isinstance(event.part, TextPart) and event.part.content:
+                        yield StreamEvent(
+                            type=StreamEventType.TOKEN,
+                            data={"content": event.part.content},
+                            run_id=adapter_ctx.run_id,
+                        )
+
+                elif isinstance(event, PartDeltaEvent):
+                    if isinstance(event.delta, TextPartDelta) and event.delta.content_delta:
+                        yield StreamEvent(
+                            type=StreamEventType.TOKEN,
+                            data={"content": event.delta.content_delta},
+                            run_id=adapter_ctx.run_id,
+                        )
+
+                elif isinstance(event, AgentRunResultEvent):
+                    final_run_result = event.result
+                    final_result = final_run_result.output
+
+            if final_run_result is None:
                 yield StreamEvent(
-                    type=StreamEventType.CHECKPOINT,
-                    data={"step": "completed"},
+                    type=StreamEventType.ERROR,
+                    data={"error": "Agent run ended without a final result"},
                     run_id=adapter_ctx.run_id,
                 )
+                return
 
-                yield StreamEvent(
-                    type=StreamEventType.DONE,
-                    data={
+            self._track_usage(final_run_result, adapter_ctx)
+
+            # Final checkpoint
+            await self.on_checkpoint(
+                {
+                    "state": {"completed": True},
+                    "messages": self._serialize_messages(final_run_result),
+                    "tool_calls": tool_calls,
+                    "context": {
                         "result": (
                             final_result.model_dump()
                             if hasattr(final_result, "model_dump")
                             else final_result
                         )
                     },
-                    run_id=adapter_ctx.run_id,
-                )
+                },
+                adapter_ctx,
+            )
+
+            yield StreamEvent(
+                type=StreamEventType.CHECKPOINT,
+                data={"step": "completed"},
+                run_id=adapter_ctx.run_id,
+            )
+
+            yield StreamEvent(
+                type=StreamEventType.DONE,
+                data={
+                    "result": (
+                        final_result.model_dump()
+                        if hasattr(final_result, "model_dump")
+                        else final_result
+                    )
+                },
+                run_id=adapter_ctx.run_id,
+            )
 
         except Exception as e:
             yield StreamEvent(
@@ -402,6 +422,74 @@ class PydanticAIAdapter(BaseAdapter):
                 data={"error": str(e)},
                 run_id=adapter_ctx.run_id,
             )
+
+    @staticmethod
+    def _track_usage(result: Any, adapter_ctx: AdapterContext) -> None:
+        """Add a run result's token usage to the adapter context."""
+        if not hasattr(result, "usage"):
+            return
+        usage = result.usage()
+        # PydanticAI 1.x renamed request/response_tokens to
+        # input/output_tokens; accept either spelling.
+        adapter_ctx.agent_ctx.usage.input_tokens += (
+            getattr(usage, "input_tokens", None) or getattr(usage, "request_tokens", 0) or 0
+        )
+        adapter_ctx.agent_ctx.usage.output_tokens += (
+            getattr(usage, "output_tokens", None) or getattr(usage, "response_tokens", 0) or 0
+        )
+        adapter_ctx.agent_ctx.usage.total_tokens += usage.total_tokens or 0
+
+    @staticmethod
+    def _serialize_messages(result: Any) -> list[dict[str, Any]]:
+        """Serialize a run result's messages so a checkpoint can restore them.
+
+        Uses PydanticAI's own ``ModelMessagesTypeAdapter`` (imported lazily,
+        since pydantic-ai is an optional dependency) so the checkpoint holds
+        JSON-safe dicts that ``_restore_messages`` can turn back into real
+        ``ModelMessage`` objects. Returns an empty list if the result has no
+        messages or they cannot be serialized.
+        """
+        if result is None or not hasattr(result, "all_messages"):
+            return []
+        return PydanticAIAdapter._serialize_message_list(list(result.all_messages()))
+
+    @staticmethod
+    def _serialize_message_list(messages: list[Any]) -> list[dict[str, Any]]:
+        """Serialize ModelMessage objects to JSON-safe checkpoint dicts."""
+        try:
+            from pydantic_ai.messages import ModelMessagesTypeAdapter
+
+            return cast(
+                "list[dict[str, Any]]",
+                ModelMessagesTypeAdapter.dump_python(messages, mode="json"),
+            )
+        except Exception:
+            logger.warning("Failed to serialize messages for checkpoint", exc_info=True)
+            return []
+
+    @staticmethod
+    def _restore_messages(data: Any) -> list[Any]:
+        """Restore checkpointed messages as ``ModelMessage`` objects.
+
+        ``agent.run(message_history=...)`` expects ``ModelMessage`` objects,
+        not the plain dicts stored in a checkpoint, so validate the stored
+        data back through ``ModelMessagesTypeAdapter``. Checkpoints written
+        before this format (role/content dicts) cannot be restored; those
+        return an empty history instead of crashing the resumed run.
+        """
+        if not data:
+            return []
+        try:
+            from pydantic_ai.messages import ModelMessagesTypeAdapter
+
+            return ModelMessagesTypeAdapter.validate_python(data)
+        except Exception:
+            logger.warning(
+                "Checkpoint messages could not be restored as ModelMessage "
+                "objects; resuming without message history",
+                exc_info=True,
+            )
+            return []
 
     def _extract_message(self, input: Any) -> str:
         """Extract the message string from various input formats."""

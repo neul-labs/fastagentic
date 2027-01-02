@@ -56,7 +56,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Adapters
-pydanticai = ["pydantic-ai>=0.0.30"]
+pydanticai = ["pydantic-ai>=1.32"]
 langgraph = ["langgraph>=0.2.0", "langchain-core>=0.3.0"]
 crewai = ["crewai>=0.86.0"]
 langchain = ["langchain>=0.3.0", "langchain-core>=0.3.0"]
@@ -94,6 +94,8 @@ dev = [
     "httpx>=0.28.0",
     # Lets the hook dispatch tests run a real LangChain chat model.
     "langchain-core>=0.3.0",
+    # Lets the PydanticAI message-history tests run a real agent (TestModel).
+    "pydantic-ai>=1.32",
 ]
 
 # Fuzzy and mutation testing
