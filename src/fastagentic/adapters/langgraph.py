@@ -147,6 +147,13 @@ class LangGraphAdapter(BaseAdapter):
                 run_id=adapter_ctx.run_id,
             )
 
+        async for event in self._stream_graph(input, adapter_ctx):
+            yield event
+
+    async def _stream_graph(
+        self, input: Any, adapter_ctx: AdapterContext
+    ) -> AsyncIterator[StreamEvent]:
+        """Run the graph on already-merged input, without loading a checkpoint."""
         config = {
             "configurable": {
                 "thread_id": adapter_ctx.run_id,
@@ -227,13 +234,14 @@ class LangGraphAdapter(BaseAdapter):
 
                             # Checkpoint if configured
                             if isinstance(updates, dict) and self._should_checkpoint(node_name):
-                                await self.on_checkpoint(
-                                    {"node": node_name, "state": updates},
-                                    adapter_ctx,
-                                )
+                                checkpoint = {"node": node_name, "state": updates}
+                                await self.on_checkpoint(checkpoint, adapter_ctx)
                                 yield StreamEvent(
                                     type=StreamEventType.CHECKPOINT,
-                                    data={"node": node_name},
+                                    data={
+                                        "node": node_name,
+                                        "checkpoint_id": checkpoint.get("checkpoint_id"),
+                                    },
                                     run_id=adapter_ctx.run_id,
                                 )
 
@@ -482,8 +490,16 @@ class LangGraphAdapter(BaseAdapter):
 
         merged_state = {**checkpoint.get("state", {}), **input}
 
-        # Continue streaming from merged state
-        async for event in self.stream(merged_state, ctx):
+        await self._dispatch_resume_hooks(checkpoint, adapter_ctx)
+        adapter_ctx.agent_ctx.run.mark_resumed()
+        yield StreamEvent(
+            type=StreamEventType.NODE_START,
+            data={"name": "__resume__", "checkpoint": checkpoint},
+            run_id=adapter_ctx.run_id,
+        )
+
+        # Not stream(): it would reload the latest checkpoint over merged_state
+        async for event in self._stream_graph(merged_state, adapter_ctx):
             yield event
 
     def with_checkpoints(self, nodes: list[str]) -> LangGraphAdapter:

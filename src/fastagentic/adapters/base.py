@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from fastagentic.types import StreamEvent
 
@@ -106,12 +107,15 @@ class BaseAdapter(ABC):
 
         Override this to customize checkpoint behavior.
 
+        A ``checkpoint_id`` is added to ``state`` if it does not have one.
+
         Args:
             state: The state to checkpoint
             ctx: The adapter context
         """
         from fastagentic.hooks.dispatch import app_hooks, dispatch_hook, has_hooks, hook_context_for
 
+        state.setdefault("checkpoint_id", uuid4().hex)
         hooks = app_hooks(ctx.agent_ctx)
         if has_hooks("on_checkpoint", hooks):
             hctx = hook_context_for(ctx.agent_ctx)
@@ -133,16 +137,20 @@ class BaseAdapter(ABC):
         checkpoints = ctx.agent_ctx.run.checkpoints
         checkpoint = checkpoints[-1] if checkpoints else None
         if checkpoint is not None:
-            from fastagentic.hooks.dispatch import (
-                app_hooks,
-                dispatch_hook,
-                has_hooks,
-                hook_context_for,
-            )
-
-            hooks = app_hooks(ctx.agent_ctx)
-            if has_hooks("on_resume", hooks):
-                hctx = hook_context_for(ctx.agent_ctx)
-                hctx.metadata["checkpoint"] = checkpoint
-                await dispatch_hook("on_resume", hctx, hooks)
+            await self._dispatch_resume_hooks(checkpoint, ctx)
         return checkpoint
+
+    async def _dispatch_resume_hooks(self, checkpoint: dict[str, Any], ctx: AdapterContext) -> None:
+        """Run ``on_resume`` hooks for the checkpoint being resumed."""
+        from fastagentic.hooks.dispatch import (
+            app_hooks,
+            dispatch_hook,
+            has_hooks,
+            hook_context_for,
+        )
+
+        hooks = app_hooks(ctx.agent_ctx)
+        if has_hooks("on_resume", hooks):
+            hctx = hook_context_for(ctx.agent_ctx)
+            hctx.metadata["checkpoint"] = checkpoint
+            await dispatch_hook("on_resume", hctx, hooks)
